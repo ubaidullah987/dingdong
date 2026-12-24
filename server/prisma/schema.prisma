@@ -1,0 +1,67 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum MemberRole {
+  ADMIN
+  MEMBER
+}
+
+model User {
+  id           String          @id @default(uuid()) @db.Uuid
+  username     String          @unique
+  email        String          @unique
+  passwordHash String
+  avatarUrl    String?
+  isOnline     Boolean         @default(false)
+  lastSeen     DateTime        @default(now())
+  createdAt    DateTime        @default(now())
+  memberships  ChannelMember[]
+  messages     Message[]
+}
+
+model Channel {
+  id              String          @id @default(uuid()) @db.Uuid
+  name            String
+  description     String?
+  isPrivate       Boolean         @default(false)
+  isDirectMessage Boolean         @default(false)
+  createdAt       DateTime        @default(now())
+  members         ChannelMember[]
+  messages        Message[]
+
+  @@index([isDirectMessage, createdAt])
+}
+
+model ChannelMember {
+  id        String     @id @default(uuid()) @db.Uuid
+  channelId String     @db.Uuid
+  userId    String     @db.Uuid
+  role      MemberRole @default(MEMBER)
+  joinedAt  DateTime   @default(now())
+  channel   Channel    @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([channelId, userId])
+  @@index([userId])
+}
+
+model Message {
+  id            String   @id @default(uuid()) @db.Uuid
+  channelId     String   @db.Uuid
+  senderId      String   @db.Uuid
+  content       String
+  attachmentUrl String?
+  editedAt      DateTime?
+  isDeleted     Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  channel       Channel  @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  sender        User     @relation(fields: [senderId], references: [id], onDelete: Cascade)
+
+  @@index([channelId, createdAt])
+  @@index([senderId])
+}
