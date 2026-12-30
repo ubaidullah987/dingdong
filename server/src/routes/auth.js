@@ -1,3 +1,33 @@
+import express from "express";
+import bcrypt from "bcryptjs";
+import { prisma } from "../prisma.js";
+import {
+  signToken,
+  setAuthCookie,
+  clearAuthCookie,
+  requireAuth,
+} from "../auth.js";
+import { sendVerificationEmail } from "../mailer.js";
+
+const router = express.Router();
+
+function generateCode() {
+  return Math.floor(100000 + Math.random() * 900000).toString();
+}
+
+function sanitizeUser(user) {
+  return {
+    id: user.id,
+    username: user.username,
+    email: user.email,
+    avatarUrl: user.avatarUrl,
+    isOnline: user.isOnline,
+    lastSeen: user.lastSeen,
+    createdAt: user.createdAt,
+    isVerified: user.isVerified,
+  };
+}
+
 // POST /api/auth/register
 router.post("/register", async (req, res) => {
   let createdUserId = null;
@@ -80,6 +110,149 @@ router.post("/register", async (req, res) => {
       await prisma.user.delete({ where: { id: createdUserId } }).catch(() => {});
     }
     console.error("Register error:", err);
-    return res.status(500).json({ error: err.message || "Registration failed. Please try again." });
+    return res.status(500).json({
+      error: err.message || "Registration failed. Please try again.",
+    });
   }
 });
+
+// POST /api/auth/verify-email
+router.post("/verify-email", async (req, res) => {
+  try {
+    const { email, code } = req.body;
+
+    if (!email || !code) {
+      return res.status(400).json({ error: "Email and verification code are required." });
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+    const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+
+    if (!user) {
+      return res.status(404).json({ error: "User not found." });
+    }
+
+    if (user.isVerified) {
+      const token = signToken(user.id);
+      setAuthCookie(res, token);
+      return res.json({ user: sanitizeUser(user) });
+    }
+
+    if (!user.verificationToken || user.verificationToken !== String(code).trim()) {
+      return res.status(400).json({ error: "Invalid verification code." });
+    }
+
+    if (!user.verificationExpires || user.verificationExpires < new Date()) {
+      return res.status(400).json({
+        error: "Verification code has expired. Please request a new one.",
+      });
+    }
+
+    const updatedUser = await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        isVerified: true,
+        verificationToken: null,
+        verificationExpires: null,
+      },
+    });
+
+    const token = signToken(updatedUser.id);
+    setAuthCookie(res, token);
+    return res.json({ user: sanitizeUser(updatedUser) });
+  } catch (err) {
+    console.error("Verify email error:", err);
+    return res.status(500).json({ error: "Verification failed. Please try again." });
+  }
+});
+
+// POST /api/auth/login
+router.post("/login", async (req, res) => {
+  try {
+    const { email, password } = req.body;
+
+    if (!email || !password) {
+      return res.status(400).json({ error: "Email and password are required." });
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+    const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+
+    if (!user) {
+      return res.status(401).json({ error: "Invalid email or password." });
+    }
+
+    const valid = await bcrypt.compare(password, user.passwordHash);
+    if (!valid) {
+      return res.status(401).json({ error: "Invalid email or password." });
+    }
+
+    if (!user.isVerified) {
+      return res.status(403).json({
+        error: "Please verify your email first.",
+        needsVerification: true,
+        email: user.email,
+      });
+    }
+
+    const token = signToken(user.id);
+    setAuthCookie(res, token);
+    return res.json({ user: sanitizeUser(user) });
+  } catch (err) {
+    console.error("Login error:", err);
+    return res.status(500).json({ error: "Login failed. Please try again." });
+  }
+});
+
+// POST /api/auth/resend-verification
+router.post("/resend-verification", async (req, res) => {
+  try {
+    const { email } = req.body;
+
+    if (!email) {
+      return res.status(400).json({ error: "Email is required." });
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+    const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+
+    if (!user) {
+      return res.status(404).json({ error: "User not found." });
+    }
+
+    if (user.isVerified) {
+      return res.status(400).json({ error: "This email is already verified." });
+    }
+
+    const code = generateCode();
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
+
+    await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        verificationToken: code,
+        verificationExpires: expiresAt,
+      },
+    });
+
+    await sendVerificationEmail(user.email, code);
+
+    return res.json({ message: "New verification code sent", email: user.email });
+  } catch (err) {
+    console.error("Resend verification error:", err);
+    return res.status(500).json({ error: "Failed to resend verification code." });
+  }
+});
+
+// POST /api/auth/logout
+router.post("/logout", (req, res) => {
+  clearAuthCookie(res);
+  res.json({ ok: true });
+});
+
+// GET /api/auth/me
+router.get("/me", requireAuth, (req, res) => {
+  res.json({ user: req.user });
+});
+
+export default router;
