@@ -22,6 +22,11 @@ model User {
   createdAt    DateTime        @default(now())
   memberships  ChannelMember[]
   messages     Message[]
+
+  // Email verification fields
+  isVerified          Boolean   @default(false)
+  verificationToken   String?
+  verificationExpires DateTime?
 }
 
 model Channel {

@@ -10,20 +10,22 @@ export function signToken(userId) {
 }
 
 export function setAuthCookie(res, token) {
+  const isProd = process.env.NODE_ENV === "production";
   res.cookie(cookieName, token, {
     httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    sameSite: isProd ? "none" : "lax",
+    secure: isProd,
     maxAge: 7 * 24 * 60 * 60 * 1000,
     path: "/",
   });
 }
 
 export function clearAuthCookie(res) {
+  const isProd = process.env.NODE_ENV === "production";
   res.clearCookie(cookieName, {
     httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    sameSite: isProd ? "none" : "lax",
+    secure: isProd,
     path: "/",
   });
 }
@@ -43,7 +45,16 @@ export async function requireAuth(req, res, next) {
     const userId = verifyToken(req.cookies[cookieName]);
     const user = await prisma.user.findUnique({
       where: { id: userId },
-      select: { id: true, username: true, email: true, avatarUrl: true, isOnline: true, lastSeen: true, createdAt: true },
+      select: {
+        id: true,
+        username: true,
+        email: true,
+        avatarUrl: true,
+        isOnline: true,
+        lastSeen: true,
+        createdAt: true,
+        isVerified: true,
+      },
     });
     if (!user) return res.status(401).json({ error: "Authentication required." });
     req.user = user;
