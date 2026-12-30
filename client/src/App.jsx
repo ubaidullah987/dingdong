@@ -1,4 +1,5 @@
 import ChatPane from "./components/ChatPane.jsx";
+import VerifyEmail from "./components/VerifyEmail.jsx";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { io } from "socket.io-client";
 import {
@@ -22,7 +23,11 @@ async function request(path, options = {}) {
     },
   });
   const body = response.status === 204 ? {} : await response.json();
-  if (!response.ok) throw new Error(body.error ?? "Request failed.");
+  if (!response.ok) {
+    const err = new Error(body.error ?? "Request failed.");
+    err.data = body;
+    throw err;
+  }
   return body;
 }
 
@@ -44,87 +49,183 @@ function AuthScreen({ onAuthenticated }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
+  // Email verification & resend state
+  const [pendingEmail, setPendingEmail] = useState(null);
+  const [showResend, setShowResend] = useState(false);
+  const [resendEmail, setResendEmail] = useState("");
+  const [resendStatus, setResendStatus] = useState("");
+  const [resending, setResending] = useState(false);
+
   async function submit(event) {
     event.preventDefault();
     setError("");
     setBusy(true);
     try {
-      const { user } = await request(`/api/auth/${mode}`, {
+      const data = await request(`/api/auth/${mode}`, {
         method: "POST",
         body: JSON.stringify(form),
       });
-      onAuthenticated(user);
+      if (mode === "register") {
+        setPendingEmail(data.email || form.email.trim().toLowerCase());
+        return;
+      }
+      onAuthenticated(data.user);
     } catch (err) {
+      if (err.data?.needsVerification) {
+        setPendingEmail(err.data.email || form.email.trim().toLowerCase());
+        return;
+      }
       setError(err.message);
     } finally {
       setBusy(false);
     }
   }
 
+  async function handleResendFromForm(event) {
+    event.preventDefault();
+    setResendStatus("");
+    const targetEmail = resendEmail.trim().toLowerCase();
+    if (!targetEmail) {
+      setResendStatus("Enter your email address.");
+      return;
+    }
+
+    setResending(true);
+    try {
+      await request("/api/auth/resend-verification", {
+        method: "POST",
+        body: JSON.stringify({ email: targetEmail }),
+      });
+      setShowResend(false);
+      setResendEmail("");
+      setPendingEmail(targetEmail);
+    } catch (err) {
+      setResendStatus(err.message);
+    } finally {
+      setResending(false);
+    }
+  }
+
+  if (pendingEmail) {
+    return (
+      <VerifyEmail
+        email={pendingEmail}
+        onVerified={(verifiedUser) => {
+          setPendingEmail(null);
+          onAuthenticated(verifiedUser);
+        }}
+        onBack={() => setPendingEmail(null)}
+      />
+    );
+  }
+
   return (
     <main className="auth-page">
-      <form className="auth-card" onSubmit={submit}>
-        <div className="brand-mark">D</div>
-        <p className="eyebrow">YOUR SPACE, YOUR PEOPLE</p>
-        <h1>{mode === "login" ? "Welcome back" : "Create your account"}</h1>
-        <p className="muted">
-          {mode === "login"
-            ? "Sign in to pick up where you left off."
-            : "Start a private conversation."}
-        </p>
-        {mode === "register" && (
+      <div className="auth-card">
+        <form onSubmit={submit}>
+          <div className="brand-mark">D</div>
+          <p className="eyebrow">YOUR SPACE, YOUR PEOPLE</p>
+          <h1>{mode === "login" ? "Welcome back" : "Create your account"}</h1>
+          <p className="muted">
+            {mode === "login"
+              ? "Sign in to pick up where you left off."
+              : "Start a private conversation."}
+          </p>
+          {mode === "register" && (
+            <label>
+              Username
+              <input
+                autoComplete="username"
+                value={form.username}
+                onChange={(e) => setForm({ ...form, username: e.target.value })}
+                required
+                minLength={2}
+                maxLength={24}
+              />
+            </label>
+          )}
           <label>
-            Username
+            Email
             <input
-              autoComplete="username"
-              value={form.username}
-              onChange={(e) => setForm({ ...form, username: e.target.value })}
+              type="email"
+              autoComplete="email"
+              value={form.email}
+              onChange={(e) => setForm({ ...form, email: e.target.value })}
               required
-              minLength={2}
-              maxLength={24}
             />
           </label>
-        )}
-        <label>
-          Email
-          <input
-            type="email"
-            autoComplete="email"
-            value={form.email}
-            onChange={(e) => setForm({ ...form, email: e.target.value })}
-            required
-          />
-        </label>
-        <label>
-          Password
-          <input
-            type="password"
-            autoComplete={mode === "login" ? "current-password" : "new-password"}
-            value={form.password}
-            onChange={(e) => setForm({ ...form, password: e.target.value })}
-            required
-            minLength={mode === "login" ? 1 : 8}
-            maxLength={72}
-          />
-        </label>
-        {error && <p className="form-error">{error}</p>}
-        <button className="primary-button wide" disabled={busy}>
-          {busy ? "Please wait…" : mode === "login" ? "Sign in" : "Create account"}
-        </button>
-        <p className="auth-switch">
-          {mode === "login" ? "New here?" : "Already have an account?"}{" "}
+          <label>
+            Password
+            <input
+              type="password"
+              autoComplete={mode === "login" ? "current-password" : "new-password"}
+              value={form.password}
+              onChange={(e) => setForm({ ...form, password: e.target.value })}
+              required
+              minLength={mode === "login" ? 1 : 8}
+              maxLength={72}
+            />
+          </label>
+          {error && <p className="form-error">{error}</p>}
+          <button className="primary-button wide" disabled={busy}>
+            {busy ? "Please wait…" : mode === "login" ? "Sign in" : "Create account"}
+          </button>
+          <p className="auth-switch">
+            {mode === "login" ? "New here?" : "Already have an account?"}{" "}
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => {
+                setError("");
+                setMode(mode === "login" ? "register" : "login");
+              }}
+            >
+              {mode === "login" ? "Create an account" : "Sign in"}
+            </button>
+          </p>
+        </form>
+
+        <div style={{ marginTop: "12px", textAlign: "center" }}>
           <button
             type="button"
             className="text-button"
             onClick={() => {
-              setError("");
-              setMode(mode === "login" ? "register" : "login");
+              setShowResend((prev) => !prev);
+              setResendStatus("");
             }}
           >
-            {mode === "login" ? "Create an account" : "Sign in"}
+            {showResend ? "Hide resend form" : "Need a new verification code?"}
           </button>
-        </p>
-      </form>
+
+          {showResend && (
+            <form
+              onSubmit={handleResendFromForm}
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: "8px",
+                marginTop: "10px",
+                textAlign: "left",
+              }}
+            >
+              <label>
+                Email
+                <input
+                  type="email"
+                  placeholder="Enter your email"
+                  value={resendEmail}
+                  onChange={(e) => setResendEmail(e.target.value)}
+                  required
+                />
+              </label>
+              {resendStatus && <p className="form-error">{resendStatus}</p>}
+              <button type="submit" className="primary-button wide" disabled={resending}>
+                {resending ? "Sending…" : "Resend code"}
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
     </main>
   );
 }
