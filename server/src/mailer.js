@@ -8,7 +8,7 @@ const transporter = nodemailer.createTransport({
   },
 });
 
-export async function sendVerificationCode(toEmail, code) {
+export async function sendVerificationEmail(toEmail, code) {
   await transporter.sendMail({
     from: `"DingDong" <${process.env.EMAIL_USER}>`,
     to: toEmail,
