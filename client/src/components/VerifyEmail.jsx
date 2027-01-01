@@ -2,7 +2,7 @@ import { useState } from "react";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:4000";
 
-export default function VerifyEmail({ email, onVerified, onBack }) {
+export default function VerifyEmail({ email, isSignup = false, onVerified, onBack }) {
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -22,7 +22,11 @@ export default function VerifyEmail({ email, onVerified, onBack }) {
 
     setLoading(true);
     try {
-      const res = await fetch(`${API_URL}/api/auth/verify-email`, {
+      const verifyUrl = isSignup
+        ? "/api/auth/verify-signup-code"
+        : "/api/auth/verify-email";
+
+      const res = await fetch(`${API_URL}${verifyUrl}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
@@ -49,7 +53,11 @@ export default function VerifyEmail({ email, onVerified, onBack }) {
     setResending(true);
 
     try {
-      const res = await fetch(`${API_URL}/api/auth/resend-verification`, {
+      const resendUrl = isSignup
+        ? "/api/auth/send-signup-code"
+        : "/api/auth/resend-verification";
+
+      const res = await fetch(`${API_URL}${resendUrl}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
@@ -115,7 +123,7 @@ export default function VerifyEmail({ email, onVerified, onBack }) {
           </button>
           <span style={styles.separator}>|</span>
           <button type="button" onClick={onBack} style={styles.linkBtn}>
-            Back to sign in
+            {isSignup ? "Back to sign up" : "Back to sign in"}
           </button>
         </div>
       </div>
