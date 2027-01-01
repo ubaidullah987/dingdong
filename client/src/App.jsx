@@ -58,7 +58,7 @@ function AuthScreen({ onAuthenticated }) {
   const [pendingEmail, setPendingEmail] = useState(null);
   const [resending, setResending] = useState(false);
 
-  async function submit(event) {
+async function submit(event) {
     event.preventDefault();
     setError("");
     setStatus("");
@@ -89,22 +89,26 @@ function AuthScreen({ onAuthenticated }) {
         setStatus("Password updated! You can sign in now.");
         return;
       }
-      if (mode === "register" && form.password !== confirmPassword) {
-        setError("Passwords do not match.");
-        setBusy(false);
-        return;
+
+      if (mode === "register") {
+        if (!emailVerified) {
+          setError("Please verify your account.");
+          return;
+        }
+        if (form.password !== confirmPassword) {
+          setError("Passwords do not match.");
+          return;
+        }
       }
+
       const data = await request(`/api/auth/${mode}`, {
         method: "POST",
         body: JSON.stringify(form),
       });
-      if (mode === "register") {
-        setPendingEmail(data.email || form.email.trim().toLowerCase());
-        return;
-      }
+
       onAuthenticated(data.user);
     } catch (err) {
-      if (err.data?.needsVerification) {
+      if (mode === "login" && err.data?.needsVerification) {
         setPendingEmail(err.data.email || form.email.trim().toLowerCase());
         return;
       }
@@ -113,7 +117,6 @@ function AuthScreen({ onAuthenticated }) {
       setBusy(false);
     }
   }
-
   async function handleSendCodeInline() {
     setError("");
     const targetEmail = form.email.trim().toLowerCase();
