@@ -1,477 +1,933 @@
-import express from "express";
-import bcrypt from "bcryptjs";
-import { prisma } from "../prisma.js";
+import ChatPane from "./components/ChatPane.jsx";
+import VerifyEmail from "./components/VerifyEmail.jsx";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { io } from "socket.io-client";
 import {
-  signToken,
-  setAuthCookie,
-  clearAuthCookie,
-  requireAuth,
-} from "../auth.js";
-import { sendVerificationEmail } from "../mailer.js";
+  LogOut, MessageSquarePlus, Search, Users, X, MessageCircle, Image as ImageIcon, Shield, Eye, EyeOff,
+} from "lucide-react";
 
-const router = express.Router();
+const API = import.meta.env.VITE_API_URL ?? "http://localhost:4000";
 
-// In-memory store for pre-signup email verification codes: email -> { code, expiresAt, verified }
-const pendingEmailCodes = new Map();
-
-function generateCode() {
-  return Math.floor(100000 + Math.random() * 900000).toString();
+function withApiOrigin(url) {
+  if (!url) return url;
+  return url.startsWith("http") ? url : `${API}${url}`;
 }
 
-function sanitizeUser(user) {
-  return {
-    id: user.id,
-    username: user.username,
-    email: user.email,
-    avatarUrl: user.avatarUrl,
-    isOnline: user.isOnline,
-    lastSeen: user.lastSeen,
-    createdAt: user.createdAt,
-    isVerified: user.isVerified,
-  };
+async function request(path, options = {}) {
+  const response = await fetch(`${API}${path}`, {
+    credentials: "include",
+    ...options,
+    headers: {
+      ...(options.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
+      ...options.headers,
+    },
+  });
+  const body = response.status === 204 ? {} : await response.json();
+  if (!response.ok) {
+    const err = new Error(body.error ?? "Request failed.");
+    err.data = body;
+    throw err;
+  }
+  return body;
 }
 
-// POST /api/auth/send-signup-code
-router.post("/send-signup-code", async (req, res) => {
-  try {
-    const { email } = req.body;
-    if (!email) {
-      return res.status(400).json({ error: "Email is required." });
-    }
+function Avatar({ user, small = false }) {
+  return (
+    <div className={`avatar ${small ? "avatar-small" : ""}`}>
+      {user?.avatarUrl ? (
+        <img src={withApiOrigin(user.avatarUrl)} alt="" />
+      ) : (
+        user?.username?.slice(0, 1).toUpperCase() ?? "?"
+      )}
+    </div>
+  );
+}
 
-    const normalizedEmail = email.trim().toLowerCase();
+function AuthScreen({ onAuthenticated }) {
+  const [mode, setMode] = useState("login"); // "login" | "register" | "forgot" | "reset"
+  const [form, setForm] = useState({ username: "", email: "", password: "" });
+  const [resetCode, setResetCode] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [error, setError] = useState("");
+  const [status, setStatus] = useState("");
+  const [busy, setBusy] = useState(false);
 
-    const existing = await prisma.user.findUnique({
-      where: { email: normalizedEmail },
-    });
-    if (existing && existing.isVerified) {
-      return res
-        .status(409)
-        .json({ error: "An account with this email already exists." });
-    }
+  // Email verification state
+  const [pendingEmail, setPendingEmail] = useState(null);
+  const [resending, setResending] = useState(false);
+  const [signupCodeSent, setSignupCodeSent] = useState(false);
+  const [signupCode, setSignupCode] = useState("");
+  const [emailVerified, setEmailVerified] = useState(false);
+  const [verifyingCode, setVerifyingCode] = useState(false);
 
-    const code = generateCode();
-    const expiresAt = Date.now() + 15 * 60 * 1000;
-
-    pendingEmailCodes.set(normalizedEmail, {
-      code,
-      expiresAt,
-      verified: false,
-    });
-
-    await sendVerificationEmail(normalizedEmail, code);
-
-    return res.json({
-      message: "Verification code sent to your email.",
-      email: normalizedEmail,
-    });
-  } catch (err) {
-    console.error("Send signup code error:", err);
-    return res.status(500).json({ error: "Failed to send verification code." });
-  }
-});
-
-// POST /api/auth/verify-signup-code
-router.post("/verify-signup-code", async (req, res) => {
-  try {
-    const { email, code } = req.body;
-    if (!email || !code) {
-      return res.status(400).json({ error: "Email and code are required." });
-    }
-
-    const normalizedEmail = email.trim().toLowerCase();
-    const entry = pendingEmailCodes.get(normalizedEmail);
-
-    if (!entry) {
-      return res.status(400).json({
-        error: "No verification code found for this email. Click 'send code' first.",
-      });
-    }
-
-    if (Date.now() > entry.expiresAt) {
-      pendingEmailCodes.delete(normalizedEmail);
-      return res.status(400).json({
-        error: "Verification code expired. Please request a new one.",
-      });
-    }
-
-    if (entry.code !== String(code).trim()) {
-      return res.status(400).json({ error: "Invalid verification code." });
-    }
-
-    pendingEmailCodes.set(normalizedEmail, { ...entry, verified: true });
-    return res.json({ verified: true, email: normalizedEmail });
-  } catch (err) {
-    console.error("Verify signup code error:", err);
-    return res.status(500).json({ error: "Failed to verify code." });
-  }
-});
-
-// POST /api/auth/register
-router.post("/register", async (req, res) => {
-  try {
-    const { username, email, password } = req.body;
-
-    if (!username || !email || !password) {
-      return res.status(400).json({ error: "All fields are required." });
-    }
-
-    const normalizedEmail = email.trim().toLowerCase();
-    const trimmedUsername = username.trim();
-
-    // 1. Check if the email already exists
-    const existingByEmail = await prisma.user.findUnique({
-      where: { email: normalizedEmail },
-    });
-
-    if (existingByEmail) {
-      if (existingByEmail.isVerified) {
-        return res
-          .status(409)
-          .json({ error: "An account with this email already exists." });
-      }
-
-      // Check that the requested username isn't taken by a DIFFERENT user
-      const usernameTaken = await prisma.user.findFirst({
-        where: {
-          username: trimmedUsername,
-          NOT: { id: existingByEmail.id },
-        },
-      });
-      if (usernameTaken) {
-        return res.status(409).json({ error: "That username is already taken." });
-      }
-
-      // Require email verification before completing registration
-      const pending = pendingEmailCodes.get(normalizedEmail);
-      if (!pending || !pending.verified || Date.now() > pending.expiresAt) {
-        return res.status(400).json({
-          error: "Please verify your account.",
+  async function submit(event) {
+    event.preventDefault();
+    setError("");
+    setStatus("");
+    setBusy(true);
+    try {
+      if (mode === "forgot") {
+        await request("/api/auth/forgot-password", {
+          method: "POST",
+          body: JSON.stringify({ email: form.email.trim().toLowerCase() }),
         });
+        setStatus("If that email exists, a 6-digit reset code has been sent.");
+        setMode("reset");
+        return;
       }
 
-      const passwordHash = await bcrypt.hash(password, 10);
-      const updatedUser = await prisma.user.update({
-        where: { id: existingByEmail.id },
-        data: {
-          username: trimmedUsername,
-          passwordHash,
-          isVerified: true,
-          verificationToken: null,
-          verificationExpires: null,
-        },
+      if (mode === "reset") {
+        await request("/api/auth/reset-password", {
+          method: "POST",
+          body: JSON.stringify({
+            email: form.email.trim().toLowerCase(),
+            code: resetCode.trim(),
+            newPassword,
+          }),
+        });
+        setResetCode("");
+        setNewPassword("");
+        setMode("login");
+        setStatus("Password updated! You can sign in now.");
+        return;
+      }
+
+      if (mode === "register") {
+        if (!emailVerified) {
+          setError("Please verify your account.");
+          return;
+        }
+        if (form.password !== confirmPassword) {
+          setError("Passwords do not match.");
+          return;
+        }
+      }
+
+      const data = await request(`/api/auth/${mode}`, {
+        method: "POST",
+        body: JSON.stringify(form),
       });
 
-      pendingEmailCodes.delete(normalizedEmail);
+      onAuthenticated(data.user);
+    } catch (err) {
+      if (mode === "login" && err.data?.needsVerification) {
+        setPendingEmail(err.data.email || form.email.trim().toLowerCase());
+        return;
+      }
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
 
-      const token = signToken(updatedUser.id);
-      setAuthCookie(res, token);
-      return res.status(200).json({ user: sanitizeUser(updatedUser) });
+  async function handleSendCodeInline() {
+    setError("");
+    setStatus("");
+    const targetEmail = form.email.trim().toLowerCase();
+    if (!targetEmail) {
+      setError("Please enter your email address first.");
+      return;
     }
 
-    // 2. Email is brand new — make sure the username isn't taken by anyone else
-    const existingByUsername = await prisma.user.findUnique({
-      where: { username: trimmedUsername },
-    });
-
-    if (existingByUsername) {
-      return res.status(409).json({ error: "That username is already taken." });
-    }
-
-    // 3. Require email verification via /send-signup-code and /verify-signup-code
-    const pending = pendingEmailCodes.get(normalizedEmail);
-    if (!pending || !pending.verified || Date.now() > pending.expiresAt) {
-      return res.status(400).json({
-        error: "Please verify your account.",
+    setResending(true);
+    try {
+      await request("/api/auth/send-signup-code", {
+        method: "POST",
+        body: JSON.stringify({ email: targetEmail }),
       });
+      setSignupCodeSent(true);
+      setEmailVerified(false);
+      setStatus("6-digit code sent! Enter it below to verify your email.");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setResending(false);
     }
-
-    // 4. Create the verified user and log them in
-    const passwordHash = await bcrypt.hash(password, 10);
-    const user = await prisma.user.create({
-      data: {
-        username: trimmedUsername,
-        email: normalizedEmail,
-        passwordHash,
-        isVerified: true,
-        verificationToken: null,
-        verificationExpires: null,
-      },
-    });
-
-    pendingEmailCodes.delete(normalizedEmail);
-
-    const token = signToken(user.id);
-    setAuthCookie(res, token);
-    return res.status(201).json({ user: sanitizeUser(user) });
-  } catch (err) {
-    console.error("Register error:", err);
-    return res.status(500).json({
-      error: err.message || "Registration failed. Please try again.",
-    });
   }
-});
 
-// POST /api/auth/verify-email
-router.post("/verify-email", async (req, res) => {
-  try {
-    const { email, code } = req.body;
-
-    if (!email || !code) {
-      return res
-        .status(400)
-        .json({ error: "Email and verification code are required." });
+  async function handleVerifySignupCode() {
+    setError("");
+    setStatus("");
+    const targetEmail = form.email.trim().toLowerCase();
+    if (!signupCode.trim()) {
+      setError("Enter the 6-digit code from your email.");
+      return;
     }
 
-    const normalizedEmail = email.trim().toLowerCase();
-    const user = await prisma.user.findUnique({
-      where: { email: normalizedEmail },
-    });
-
-    if (!user) {
-      return res.status(404).json({ error: "User not found." });
-    }
-
-    if (user.isVerified) {
-      const token = signToken(user.id);
-      setAuthCookie(res, token);
-      return res.json({ user: sanitizeUser(user) });
-    }
-
-    if (
-      !user.verificationToken ||
-      user.verificationToken !== String(code).trim()
-    ) {
-      return res.status(400).json({ error: "Invalid verification code." });
-    }
-
-    if (!user.verificationExpires || user.verificationExpires < new Date()) {
-      return res.status(400).json({
-        error: "Verification code has expired. Please request a new one.",
+    setVerifyingCode(true);
+    try {
+      await request("/api/auth/verify-signup-code", {
+        method: "POST",
+        body: JSON.stringify({ email: targetEmail, code: signupCode.trim() }),
       });
+      setEmailVerified(true);
+      setSignupCodeSent(false);
+      setStatus("Email verified! Now set your password to finish.");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setVerifyingCode(false);
     }
-
-    const updatedUser = await prisma.user.update({
-      where: { id: user.id },
-      data: {
-        isVerified: true,
-        verificationToken: null,
-        verificationExpires: null,
-      },
-    });
-
-    const token = signToken(updatedUser.id);
-    setAuthCookie(res, token);
-    return res.json({ user: sanitizeUser(updatedUser) });
-  } catch (err) {
-    console.error("Verify email error:", err);
-    return res
-      .status(500)
-      .json({ error: "Verification failed. Please try again." });
   }
-});
 
-// POST /api/auth/login
-router.post("/login", async (req, res) => {
-  try {
-    const { email, password } = req.body;
+  if (pendingEmail) {
+    return (
+      <VerifyEmail
+        email={pendingEmail}
+        onVerified={(verifiedUser) => {
+          setPendingEmail(null);
+          onAuthenticated(verifiedUser);
+        }}
+        onBack={() => setPendingEmail(null)}
+      />
+    );
+  }
 
-    if (!email || !password) {
-      return res
-        .status(400)
-        .json({ error: "Email and password are required." });
-    }
+  return (
+    <main className="glass-bg">
+      <div className="glass-glow glass-glow-1" />
+      <div className="glass-glow glass-glow-2" />
 
-    const normalizedEmail = email.trim().toLowerCase();
-    const user = await prisma.user.findUnique({
-      where: { email: normalizedEmail },
+      <div className="glass-card">
+        <form onSubmit={submit} className="glass-form">
+          <div className="glass-brand">
+            <div className="glass-icon">
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                fill="none"
+                viewBox="0 0 24 24"
+                strokeWidth={2}
+                stroke="currentColor"
+                width="26"
+                height="26"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M14.857 17.082a23.848 23.848 0 0 0 5.454-1.31A8.967 8.967 0 0 1 18 9.75V9A6 6 0 0 0 6 9v.75a8.967 8.967 0 0 1-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 0 1-5.714 0m5.714 0a3 3 0 1 1-5.714 0"
+                />
+              </svg>
+            </div>
+            <h1>
+              {mode === "login"
+                ? "Sign In to DingDong"
+                : mode === "register"
+                  ? "Create your account"
+                  : mode === "forgot"
+                    ? "Reset your password"
+                    : "Enter reset code"}
+            </h1>
+            <p className="glass-subtitle">
+              {mode === "login"
+                ? "Your space. Your people."
+                : mode === "register"
+                  ? "Start a private conversation."
+                  : mode === "forgot"
+                    ? "We'll email you a 6-digit reset code."
+                    : "Check your inbox and choose a new password."}
+            </p>
+          </div>
+
+          {mode === "register" && (
+            <label className="glass-label">
+              Username
+              <input
+                className="glass-input"
+                autoComplete="username"
+                placeholder="Choose a username"
+                value={form.username}
+                onChange={(e) => setForm({ ...form, username: e.target.value })}
+                required
+                minLength={2}
+                maxLength={24}
+              />
+            </label>
+          )}
+
+          {(mode === "login" || mode === "register" || mode === "forgot") && (
+            <label className="glass-label">
+              Email
+              <div className="glass-input-wrap">
+                <input
+                  className={`glass-input ${mode === "register" ? "glass-input-with-btn" : ""}`}
+                  type="email"
+                  autoComplete="email"
+                  placeholder="Enter your email"
+                  value={form.email}
+                  onChange={(e) => {
+                    setForm({ ...form, email: e.target.value });
+                    if (mode === "register") {
+                      setEmailVerified(false);
+                      setSignupCodeSent(false);
+                    }
+                  }}
+                  required
+                />
+                {mode === "register" && (
+                  <button
+                    type="button"
+                    className="glass-inline-btn"
+                    onClick={handleSendCodeInline}
+                    disabled={resending}
+                  >
+                    {resending ? "Sending…" : emailVerified ? "verified" : "send code"}
+                  </button>
+                )}
+              </div>
+            </label>
+          )}
+
+          {mode === "register" && signupCodeSent && !emailVerified && (
+            <label className="glass-label">
+              Verification code
+              <div className="glass-input-wrap">
+                <input
+                  className="glass-input glass-input-with-btn"
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="Enter 6-digit code"
+                  value={signupCode}
+                  onChange={(e) => setSignupCode(e.target.value)}
+                  maxLength={6}
+                />
+                <button
+                  type="button"
+                  className="glass-inline-btn"
+                  onClick={handleVerifySignupCode}
+                  disabled={verifyingCode}
+                >
+                  {verifyingCode ? "Checking…" : "verify"}
+                </button>
+              </div>
+            </label>
+          )}
+
+          {(mode === "login" || mode === "register") && (
+            <label className="glass-label">
+              <span className="glass-label-row">
+                <span>Password</span>
+                {mode === "login" && (
+                  <button
+                    type="button"
+                    className="text-button glass-link"
+                    onClick={() => {
+                      setError("");
+                      setStatus("");
+                      setMode("forgot");
+                    }}
+                  >
+                    Forgot password?
+                  </button>
+                )}
+              </span>
+              <div className="glass-input-wrap">
+                <input
+                  className="glass-input glass-input-with-icon"
+                  type={showPassword ? "text" : "password"}
+                  autoComplete={mode === "login" ? "current-password" : "new-password"}
+                  placeholder="Enter password"
+                  value={form.password}
+                  onChange={(e) => setForm({ ...form, password: e.target.value })}
+                  required
+                  minLength={mode === "login" ? 1 : 8}
+                  maxLength={72}
+                />
+                <button
+                  type="button"
+                  className="glass-eye-btn"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                >
+                  {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                </button>
+              </div>
+            </label>
+          )}
+
+          {mode === "register" && (
+            <label className="glass-label">
+              Confirm password
+              <div className="glass-input-wrap">
+                <input
+                  className="glass-input glass-input-with-icon"
+                  type={showPassword ? "text" : "password"}
+                  autoComplete="new-password"
+                  placeholder="Confirm password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  required
+                  minLength={8}
+                  maxLength={72}
+                />
+                <button
+                  type="button"
+                  className="glass-eye-btn"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                >
+                  {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                </button>
+              </div>
+            </label>
+          )}
+
+          {mode === "reset" && (
+            <>
+              <label className="glass-label">
+                6-digit code
+                <input
+                  className="glass-input"
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="Enter 6-digit code"
+                  value={resetCode}
+                  onChange={(e) => setResetCode(e.target.value)}
+                  required
+                  minLength={6}
+                  maxLength={6}
+                />
+              </label>
+              <label className="glass-label">
+                New password
+                <div className="glass-input-wrap">
+                  <input
+                    className="glass-input glass-input-with-icon"
+                    type={showPassword ? "text" : "password"}
+                    autoComplete="new-password"
+                    placeholder="At least 8 characters"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    required
+                    minLength={8}
+                    maxLength={72}
+                  />
+                  <button
+                    type="button"
+                    className="glass-eye-btn"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                  >
+                    {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                  </button>
+                </div>
+              </label>
+            </>
+          )}
+
+          {status && <p className="glass-status">{status}</p>}
+          {error && <p className="form-error glass-error">{error}</p>}
+
+          <button className="glass-submit" disabled={busy}>
+            {busy
+              ? "Please wait…"
+              : mode === "login"
+                ? "Sign In"
+                : mode === "register"
+                  ? "Create Account"
+                  : mode === "forgot"
+                    ? "Send Reset Code"
+                    : "Update Password"}
+          </button>
+
+          <p className="glass-switch">
+            {mode === "login" ? (
+              <>
+                New here?{" "}
+                <button
+                  type="button"
+                  className="text-button glass-link"
+                  onClick={() => {
+                    setError("");
+                    setStatus("");
+                    setMode("register");
+                  }}
+                >
+                  Create an account
+                </button>
+              </>
+            ) : (
+              <>
+                {mode === "register" ? "Already have an account?" : "Remembered it?"}{" "}
+                <button
+                  type="button"
+                  className="text-button glass-link"
+                  onClick={() => {
+                    setError("");
+                    setStatus("");
+                    setMode("login");
+                  }}
+                >
+                  Sign in
+                </button>
+              </>
+            )}
+          </p>
+        </form>
+      </div>
+    </main>
+  );
+}
+
+function RecentInbox({ onStartNew }) {
+  return (
+    <main className="chat-pane start-screen">
+      <div className="start-screen-inner">
+        <div className="start-card">
+          <div className="start-illustration">
+            <MessageCircle size={34} />
+          </div>
+          <h2>Welcome to DingDong</h2>
+          <p>
+            Private, real-time messaging with zero clutter. Pick a chat from the
+            sidebar or start a new conversation.
+          </p>
+          <button
+            type="button"
+            className="primary-button"
+            onClick={onStartNew}
+          >
+            Start a message
+          </button>
+        </div>
+
+        <div className="quick-actions-row">
+          <button type="button" className="quick-action" onClick={onStartNew}>
+            <span className="quick-action-icon">
+              <MessageSquarePlus size={18} />
+            </span>
+            <span>New chat</span>
+          </button>
+
+          <button type="button" className="quick-action" onClick={onStartNew}>
+            <span className="quick-action-icon">
+              <Users size={18} />
+            </span>
+            <span>Find people</span>
+          </button>
+
+          <button type="button" className="quick-action" onClick={onStartNew}>
+            <span className="quick-action-icon">
+              <ImageIcon size={18} />
+            </span>
+            <span>Share media</span>
+          </button>
+
+          <button type="button" className="quick-action" onClick={onStartNew}>
+            <span className="quick-action-icon">
+              <Shield size={18} />
+            </span>
+            <span>Private DMs</span>
+          </button>
+        </div>
+      </div>
+    </main>
+  );
+}
+
+function App() {
+  const [user, setUser] = useState(null);
+  const [checkingAuth, setCheckingAuth] = useState(true);
+  const [channels, setChannels] = useState([]);
+  const [users, setUsers] = useState([]);
+  const [active, setActive] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [typingUsers, setTypingUsers] = useState([]);
+  const [showPeople, setShowPeople] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [error, setError] = useState("");
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const socketRef = useRef(null);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+
+  const refreshChannels = useCallback(async () => {
+    const data = await request("/api/channels");
+    setChannels(data.channels);
+    return data.channels;
+  }, []);
+
+  useEffect(() => {
+    request("/api/auth/me")
+      .then(({ user: current }) => setUser(current))
+      .catch(() => {})
+      .finally(() => setCheckingAuth(false));
+  }, []);
+
+  useEffect(() => {
+    if (!user) return undefined;
+    let disposed = false;
+    Promise.all([refreshChannels(), request("/api/users")])
+      .then(([, { users: nextUsers }]) => {
+        if (disposed) return;
+        setUsers(nextUsers);
+      })
+      .catch((err) => setError(err.message));
+
+    const socket = io(API, { withCredentials: true, transports: ["websocket", "polling"] });
+    socketRef.current = socket;
+    socket.on("new_message", (message) => {
+      if (message.channelId === activeRef.current?.id) {
+        setMessages((current) =>
+          current.some((item) => item.id === message.id) ? current : [...current, message]
+        );
+      }
+      refreshChannels().catch((err) => setError(err.message));
     });
-
-    if (!user) {
-      return res.status(401).json({ error: "Invalid email or password." });
-    }
-
-    const valid = await bcrypt.compare(password, user.passwordHash);
-    if (!valid) {
-      return res.status(401).json({ error: "Invalid email or password." });
-    }
-
-    if (!user.isVerified) {
-      return res.status(403).json({
-        error: "Please verify your email first.",
-        needsVerification: true,
-        email: user.email,
+    socket.on("message_updated", (message) => {
+      setMessages((current) => current.map((item) => (item.id === message.id ? message : item)));
+    });
+    socket.on("user_status_change", (status) => {
+      setUsers((current) =>
+        current.map((item) => (item.id === status.id ? { ...item, ...status } : item))
+      );
+      setChannels((current) =>
+        current.map((channel) => ({
+          ...channel,
+          members: channel.members.map((member) =>
+            member.user.id === status.id ? { ...member, user: { ...member.user, ...status } } : member
+          ),
+        }))
+      );
+      setActive((current) => {
+        if (!current) return current;
+        return {
+          ...current,
+          members: current.members?.map((member) =>
+            member.user.id === status.id ? { ...member, user: { ...member.user, ...status } } : member
+          ),
+        };
       });
-    }
+    });
+    socket.on("user_typing", (typingUser) => {
+      if (typingUser.channelId && typingUser.channelId !== activeRef.current?.id) return;
+      setTypingUsers((current) =>
+        current.some((item) => item.id === typingUser.id) ? current : [...current, typingUser]
+      );
+    });
+    socket.on("user_stopped_typing", ({ channelId, userId }) => {
+      if (channelId && channelId !== activeRef.current?.id) return;
+      setTypingUsers((current) => current.filter((item) => item.id !== userId));
+    });
+    socket.on("socket_error", ({ error: message }) => setError(message));
+    return () => {
+      disposed = true;
+      socket.disconnect();
+      socketRef.current = null;
+    };
+  }, [user, refreshChannels]);
 
-    const token = signToken(user.id);
-    setAuthCookie(res, token);
-    return res.json({ user: sanitizeUser(user) });
-  } catch (err) {
-    console.error("Login error:", err);
-    return res.status(500).json({ error: "Login failed. Please try again." });
+  useEffect(() => {
+    if (!user || !active) return undefined;
+    let cancelled = false;
+    setMessages([]);
+    setTypingUsers([]);
+    request(`/api/channels/${active.id}/messages?limit=30`)
+      .then(({ messages: initial, hasMore: more }) => {
+        if (!cancelled) {
+          setMessages(initial);
+          setHasMore(more);
+        }
+      })
+      .catch((err) => setError(err.message));
+    socketRef.current?.emit("join_channel", active.id);
+    return () => {
+      cancelled = true;
+      socketRef.current?.emit("typing_stop", active.id);
+      socketRef.current?.emit("leave_channel", active.id);
+    };
+  }, [user, active?.id]);
+
+  async function loadOlder() {
+    if (!active || !hasMore || loadingOlder || !messages.length) return;
+    setLoadingOlder(true);
+    try {
+      const cursor = messages[0].id;
+      const data = await request(`/api/channels/${active.id}/messages?limit=30&cursor=${cursor}`);
+      setMessages((current) => [...data.messages, ...current]);
+      setHasMore(data.hasMore);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoadingOlder(false);
+    }
   }
-});
 
-// POST /api/auth/resend-verification
-router.post("/resend-verification", async (req, res) => {
-  try {
-    const { email } = req.body;
-
-    if (!email) {
-      return res.status(400).json({ error: "Email is required." });
+  async function handleChatPaneSend({ content, file }) {
+    if (!active || !socketRef.current) return;
+    let attachmentUrl;
+    if (file) {
+      const data = new FormData();
+      data.append("file", file);
+      try {
+        const res = await request("/api/uploads", { method: "POST", body: data });
+        attachmentUrl = res.attachmentUrl;
+      } catch (err) {
+        setError(err.message);
+        return;
+      }
     }
-
-    const normalizedEmail = email.trim().toLowerCase();
-    const user = await prisma.user.findUnique({
-      where: { email: normalizedEmail },
+    if (!content && !attachmentUrl) return;
+    socketRef.current.emit("send_message", {
+      channelId: active.id,
+      content: content ?? "",
+      ...(attachmentUrl ? { attachmentUrl } : {}),
     });
-
-    if (!user) {
-      return res.status(404).json({ error: "User not found." });
-    }
-
-    if (user.isVerified) {
-      return res.status(400).json({ error: "This email is already verified." });
-    }
-
-    const code = generateCode();
-    const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
-
-    await prisma.user.update({
-      where: { id: user.id },
-      data: {
-        verificationToken: code,
-        verificationExpires: expiresAt,
-      },
-    });
-
-    await sendVerificationEmail(user.email, code);
-
-    return res.json({
-      message: "New verification code sent",
-      email: user.email,
-    });
-  } catch (err) {
-    console.error("Resend verification error:", err);
-    return res
-      .status(500)
-      .json({ error: "Failed to resend verification code." });
   }
-});
 
-// POST /api/auth/forgot-password
-router.post("/forgot-password", async (req, res) => {
-  try {
-    const { email } = req.body;
-
-    if (!email) {
-      return res.status(400).json({ error: "Email is required." });
-    }
-
-    const normalizedEmail = email.trim().toLowerCase();
-    const user = await prisma.user.findUnique({
-      where: { email: normalizedEmail },
-    });
-
-    // Return a generic message even if the email doesn't exist (prevents email enumeration)
-    if (!user) {
-      return res.json({
-        message: "If that email exists, a 6-digit reset code has been sent.",
+  async function startDm(target) {
+    try {
+      const { channel } = await request("/api/channels/dm", {
+        method: "POST",
+        body: JSON.stringify({ targetUserId: target.id }),
       });
+      setChannels((current) =>
+        current.some((item) => item.id === channel.id) ? current : [...current, channel]
+      );
+      setActive(channel);
+      setShowPeople(false);
+    } catch (err) {
+      setError(err.message);
     }
-
-    const code = generateCode();
-    const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
-
-    await prisma.user.update({
-      where: { id: user.id },
-      data: {
-        verificationToken: code,
-        verificationExpires: expiresAt,
-      },
-    });
-
-    await sendVerificationEmail(user.email, code);
-
-    return res.json({
-      message: "If that email exists, a 6-digit reset code has been sent.",
-    });
-  } catch (err) {
-    console.error("Forgot password error:", err);
-    return res.status(500).json({ error: "Failed to send reset code." });
   }
-});
 
-// POST /api/auth/reset-password
-router.post("/reset-password", async (req, res) => {
-  try {
-    const { email, code, newPassword } = req.body;
-
-    if (!email || !code || !newPassword) {
-      return res
-        .status(400)
-        .json({ error: "Email, reset code, and new password are required." });
+  async function logout() {
+    try {
+      await request("/api/auth/logout", { method: "POST", body: "{}" });
+      socketRef.current?.disconnect();
+      setUser(null);
+      setActive(null);
+    } catch (err) {
+      setError(err.message);
     }
-
-    if (String(newPassword).length < 8) {
-      return res
-        .status(400)
-        .json({ error: "New password must be at least 8 characters long." });
-    }
-
-    const normalizedEmail = email.trim().toLowerCase();
-    const user = await prisma.user.findUnique({
-      where: { email: normalizedEmail },
-    });
-
-    if (!user) {
-      return res.status(404).json({ error: "User not found." });
-    }
-
-    if (
-      !user.verificationToken ||
-      user.verificationToken !== String(code).trim()
-    ) {
-      return res.status(400).json({ error: "Invalid reset code." });
-    }
-
-    if (!user.verificationExpires || user.verificationExpires < new Date()) {
-      return res.status(400).json({
-        error: "Reset code has expired. Please request a new one.",
-      });
-    }
-
-    const passwordHash = await bcrypt.hash(newPassword, 10);
-
-    await prisma.user.update({
-      where: { id: user.id },
-      data: {
-        passwordHash,
-        isVerified: true,
-        verificationToken: null,
-        verificationExpires: null,
-      },
-    });
-
-    return res.json({ message: "Password updated! You can sign in now." });
-  } catch (err) {
-    console.error("Reset password error:", err);
-    return res
-      .status(500)
-      .json({ error: "Failed to reset password. Please try again." });
   }
-});
 
-// POST /api/auth/logout
-router.post("/logout", (req, res) => {
-  clearAuthCookie(res);
-  res.json({ ok: true });
-});
+  const activeOther = useMemo(
+    () =>
+      active?.isDirectMessage
+        ? active.members?.map((member) => member.user).find((item) => item.id !== user?.id)
+        : null,
+    [active, user?.id]
+  );
 
-// GET /api/auth/me
-router.get("/me", requireAuth, (req, res) => {
-  res.json({ user: req.user });
-});
+  const dmList = useMemo(() => {
+    return channels.filter((channel) => {
+      if (!channel.isDirectMessage) return false;
+      if (!searchQuery.trim()) return true;
+      const q = searchQuery.toLowerCase();
+      const other = channel.members?.map((m) => m.user).find((item) => item.id !== user?.id);
+      const lastContent = channel.messages?.[0]?.content ?? "";
+      return (
+        other?.username?.toLowerCase().includes(q) ||
+        lastContent.toLowerCase().includes(q)
+      );
+    });
+  }, [channels, searchQuery, user?.id]);
 
-export default router;
+  const normalizedMessages = useMemo(
+    () =>
+      messages.map((msg) => ({
+        ...msg,
+        attachmentUrl: withApiOrigin(msg.attachmentUrl),
+      })),
+    [messages]
+  );
+
+  const peerForChatPane = useMemo(() => {
+    if (!activeOther) return null;
+    return {
+      ...activeOther,
+      avatarUrl: withApiOrigin(activeOther.avatarUrl),
+    };
+  }, [activeOther]);
+
+  if (checkingAuth) return <div className="loading-screen">Loading your workspace…</div>;
+  if (!user) return <AuthScreen onAuthenticated={setUser} />;
+
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="workspace-title">
+          <div className="brand-mark mini">D</div>
+          <span>DingDong</span>
+        </div>
+        <div className="sidebar-search">
+          <Search size={15} />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search"
+            className="w-full bg-transparent text-sm outline-none"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery("")}
+              aria-label="Clear search"
+            >
+              <X size={14} />
+            </button>
+          )}
+        </div>
+
+        <div className="sidebar-section">
+          <div className="section-heading">
+            <span>ALL MESSAGES</span>
+          </div>
+          {dmList.map((channel) => {
+            const other = channel.members?.map((member) => member.user).find((item) => item.id !== user.id);
+            return (
+              <button
+                key={channel.id}
+                className={`dm-link ${active?.id === channel.id ? "selected" : ""}`}
+                onClick={() => setActive(channel)}
+              >
+                <span className={`presence-dot ${other?.isOnline ? "online" : ""}`} />
+                {other?.username ?? "Direct message"}
+              </button>
+            );
+          })}
+        </div>
+
+        <div style={{ marginTop: "auto", padding: "0 12px 12px", width: "100%" }}>
+          <button
+            type="button"
+            className="primary-button wide"
+            onClick={() => setShowPeople(true)}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: "8px",
+              width: "100%",
+              whiteSpace: "nowrap",
+              padding: "10px 14px",
+              borderRadius: "8px",
+            }}
+          >
+            <MessageSquarePlus size={16} />
+            <span>New message</span>
+          </button>
+        </div>
+
+        <div className="profile-card">
+          <Avatar user={user} small />
+          <div className="profile-copy">
+            <strong>{user.username}</strong>
+            <span>
+              <i className="presence-dot online" /> Active
+            </span>
+          </div>
+          <button className="icon-button" title="Log out" onClick={logout}>
+            <LogOut size={17} />
+          </button>
+        </div>
+      </aside>
+
+      {active?.isDirectMessage ? (
+        <main className="flex h-screen flex-1 flex-col overflow-hidden">
+          {error && (
+            <div className="error-banner">
+              {error}
+              <button onClick={() => setError("")}>
+                <X size={15} />
+              </button>
+            </div>
+          )}
+          <ChatPane
+            currentUser={user}
+            peer={peerForChatPane}
+            messages={normalizedMessages}
+            typingUsers={typingUsers}
+            hasMore={hasMore}
+            loadingMore={loadingOlder}
+            onLoadMore={loadOlder}
+            onSendMessage={handleChatPaneSend}
+            onEditMessage={(messageId, content) =>
+              socketRef.current?.emit("edit_message", { channelId: active.id, messageId, content })
+            }
+            onDeleteMessage={(messageId) =>
+              socketRef.current?.emit("delete_message", { channelId: active.id, messageId })
+            }
+            onTypingStart={() => socketRef.current?.emit("typing_start", active.id)}
+            onTypingStop={() => socketRef.current?.emit("typing_stop", active.id)}
+            onBack={() => setActive(null)}
+          />
+        </main>
+      ) : (
+        <div className="flex h-screen flex-1 flex-col overflow-hidden">
+          {error && (
+            <div className="error-banner">
+              {error}
+              <button onClick={() => setError("")}>
+                <X size={15} />
+              </button>
+            </div>
+          )}
+          <RecentInbox onStartNew={() => setShowPeople(true)} />
+        </div>
+      )}
+
+      {showPeople && (
+        <div
+          className="modal-backdrop"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShowPeople(false);
+          }}
+        >
+          <PeopleModal users={users} onClose={() => setShowPeople(false)} onSelect={startDm} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PeopleModal({ users, onClose, onSelect }) {
+  const [query, setQuery] = useState("");
+  const matches = users.filter((item) =>
+    item.username.toLowerCase().includes(query.toLowerCase())
+  );
+  return (
+    <div className="modal-card people-modal">
+      <button type="button" className="modal-close" onClick={onClose}>
+        <X size={18} />
+      </button>
+      <div className="modal-icon">
+        <Users />
+      </div>
+      <h2>Find people</h2>
+      <p className="muted">Start a direct conversation.</p>
+      <div className="people-search">
+        <Search size={17} />
+        <input
+          autoFocus
+          placeholder="Search by username"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      </div>
+      <div className="people-list">
+        {matches.map((person) => (
+          <button
+            key={person.id}
+            onClick={() => onSelect(person)}
+            className="people-option"
+          >
+            <Avatar user={person} small />
+            <span>
+              {person.username}
+              <small>{person.isOnline ? "Online" : "Offline"}</small>
+            </span>
+            <i className={`presence-dot ${person.isOnline ? "online" : ""}`} />
+          </button>
+        ))}
+        {!matches.length && <p className="muted panel-empty">No people found.</p>}
+      </div>
+    </div>
+  );
+}
+
+export default App;
