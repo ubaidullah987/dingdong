@@ -6,6 +6,10 @@ import {
   LogOut, MessageSquarePlus, Search, Users, X, MessageCircle, Image as ImageIcon, Shield, Eye, EyeOff,
 } from "lucide-react";
 
+// Email verification state
+  const [pendingEmail, setPendingEmail] = useState(null);
+  const [resending, setResending] = useState(false);
+  const [emailVerified, setEmailVerified] = useState(false);
 const API = import.meta.env.VITE_API_URL ?? "http://localhost:4000";
 
 function withApiOrigin(url) {
