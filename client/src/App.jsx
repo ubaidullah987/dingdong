@@ -3,7 +3,7 @@ import VerifyEmail from "./components/VerifyEmail.jsx";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { io } from "socket.io-client";
 import {
-  LogOut, MessageSquarePlus, Search, Users, X, MessageCircle, Image as ImageIcon, Shield,
+  LogOut, MessageSquarePlus, Search, Users, X, MessageCircle, Image as ImageIcon, Shield, Eye, EyeOff,
 } from "lucide-react";
 
 const API = import.meta.env.VITE_API_URL ?? "http://localhost:4000";
@@ -48,6 +48,7 @@ function AuthScreen({ onAuthenticated }) {
   const [form, setForm] = useState({ username: "", email: "", password: "" });
   const [resetCode, setResetCode] = useState("");
   const [newPassword, setNewPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
@@ -249,17 +250,27 @@ function AuthScreen({ onAuthenticated }) {
                   </button>
                 )}
               </span>
-              <input
-                className="glass-input"
-                type="password"
-                autoComplete={mode === "login" ? "current-password" : "new-password"}
-                placeholder="Enter password"
-                value={form.password}
-                onChange={(e) => setForm({ ...form, password: e.target.value })}
-                required
-                minLength={mode === "login" ? 1 : 8}
-                maxLength={72}
-              />
+              <div className="glass-input-wrap">
+                <input
+                  className="glass-input glass-input-with-icon"
+                  type={showPassword ? "text" : "password"}
+                  autoComplete={mode === "login" ? "current-password" : "new-password"}
+                  placeholder="Enter password"
+                  value={form.password}
+                  onChange={(e) => setForm({ ...form, password: e.target.value })}
+                  required
+                  minLength={mode === "login" ? 1 : 8}
+                  maxLength={72}
+                />
+                <button
+                  type="button"
+                  className="glass-eye-btn"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                >
+                  {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                </button>
+              </div>
             </label>
           )}
 
@@ -349,6 +360,7 @@ function AuthScreen({ onAuthenticated }) {
     </main>
   );
 }
+
 function RecentInbox({ onStartNew }) {
   return (
     <main className="chat-pane start-screen">
