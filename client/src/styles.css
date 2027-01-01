@@ -1548,3 +1548,26 @@ kbd {
   font-size: 0.8rem;
   text-align: center;
 }
+.glass-input-with-icon {
+  padding-right: 42px;
+}
+
+.glass-eye-btn {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: none;
+  border: none;
+  padding: 4px;
+  color: #9ca3af;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 0.15s;
+}
+
+.glass-eye-btn:hover {
+  color: #e5e7eb;
+}
