@@ -57,10 +57,7 @@ function AuthScreen({ onAuthenticated }) {
   // Email verification state
   const [pendingEmail, setPendingEmail] = useState(null);
   const [resending, setResending] = useState(false);
-  const [signupCodeSent, setSignupCodeSent] = useState(false);
-  const [signupCode, setSignupCode] = useState("");
   const [emailVerified, setEmailVerified] = useState(false);
-  const [verifyingCode, setVerifyingCode] = useState(false);
 
   async function submit(event) {
     event.preventDefault();
@@ -137,38 +134,12 @@ function AuthScreen({ onAuthenticated }) {
         method: "POST",
         body: JSON.stringify({ email: targetEmail }),
       });
-      setSignupCodeSent(true);
       setEmailVerified(false);
-      setStatus("6-digit code sent! Enter it below to verify your email.");
+      setPendingEmail(targetEmail);
     } catch (err) {
       setError(err.message);
     } finally {
       setResending(false);
-    }
-  }
-
-  async function handleVerifySignupCode() {
-    setError("");
-    setStatus("");
-    const targetEmail = form.email.trim().toLowerCase();
-    if (!signupCode.trim()) {
-      setError("Enter the 6-digit code from your email.");
-      return;
-    }
-
-    setVerifyingCode(true);
-    try {
-      await request("/api/auth/verify-signup-code", {
-        method: "POST",
-        body: JSON.stringify({ email: targetEmail, code: signupCode.trim() }),
-      });
-      setEmailVerified(true);
-      setSignupCodeSent(false);
-      setStatus("Email verified! Now set your password to finish.");
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setVerifyingCode(false);
     }
   }
 
@@ -178,7 +149,12 @@ function AuthScreen({ onAuthenticated }) {
         email={pendingEmail}
         onVerified={(verifiedUser) => {
           setPendingEmail(null);
-          onAuthenticated(verifiedUser);
+          if (mode === "register") {
+            setEmailVerified(true);
+            setStatus("Email verified! Now set your password to finish.");
+          } else {
+            onAuthenticated(verifiedUser);
+          }
         }}
         onBack={() => setPendingEmail(null)}
       />
@@ -261,7 +237,6 @@ function AuthScreen({ onAuthenticated }) {
                       setForm({ ...form, email: e.target.value });
                       if (mode === "register") {
                         setEmailVerified(false);
-                        setSignupCodeSent(false);
                         setStatus("");
                         setError("");
                       }
@@ -285,31 +260,6 @@ function AuthScreen({ onAuthenticated }) {
                 <p className="glass-status">{status}</p>
               )}
             </>
-          )}
-
-          {mode === "register" && signupCodeSent && !emailVerified && (
-            <label className="glass-label">
-              Verification code
-              <div className="glass-input-wrap">
-                <input
-                  className="glass-input glass-input-with-btn"
-                  type="text"
-                  inputMode="numeric"
-                  placeholder="Enter 6-digit code"
-                  value={signupCode}
-                  onChange={(e) => setSignupCode(e.target.value)}
-                  maxLength={6}
-                />
-                <button
-                  type="button"
-                  className="glass-inline-btn"
-                  onClick={handleVerifySignupCode}
-                  disabled={verifyingCode}
-                >
-                  {verifyingCode ? "Checking…" : "verify"}
-                </button>
-              </div>
-            </label>
           )}
 
           {(mode === "login" || mode === "register") && (
