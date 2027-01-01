@@ -242,6 +242,109 @@ router.post("/resend-verification", async (req, res) => {
     console.error("Resend verification error:", err);
     return res.status(500).json({ error: "Failed to resend verification code." });
   }
+  
+});
+// POST /api/auth/forgot-password
+router.post("/forgot-password", async (req, res) => {
+  try {
+    const { email } = req.body;
+
+    if (!email) {
+      return res.status(400).json({ error: "Email is required." });
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+    const user = await prisma.user.findUnique({
+      where: { email: normalizedEmail },
+    });
+
+    // Return a generic message even if the email doesn't exist (prevents email enumeration)
+    if (!user) {
+      return res.json({
+        message: "If that email exists, a 6-digit reset code has been sent.",
+      });
+    }
+
+    const code = generateCode();
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
+
+    await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        verificationToken: code,
+        verificationExpires: expiresAt,
+      },
+    });
+
+    await sendVerificationEmail(user.email, code);
+
+    return res.json({
+      message: "If that email exists, a 6-digit reset code has been sent.",
+    });
+  } catch (err) {
+    console.error("Forgot password error:", err);
+    return res.status(500).json({ error: "Failed to send reset code." });
+  }
+});
+
+// POST /api/auth/reset-password
+router.post("/reset-password", async (req, res) => {
+  try {
+    const { email, code, newPassword } = req.body;
+
+    if (!email || !code || !newPassword) {
+      return res
+        .status(400)
+        .json({ error: "Email, reset code, and new password are required." });
+    }
+
+    if (String(newPassword).length < 8) {
+      return res
+        .status(400)
+        .json({ error: "New password must be at least 8 characters long." });
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+    const user = await prisma.user.findUnique({
+      where: { email: normalizedEmail },
+    });
+
+    if (!user) {
+      return res.status(404).json({ error: "User not found." });
+    }
+
+    if (
+      !user.verificationToken ||
+      user.verificationToken !== String(code).trim()
+    ) {
+      return res.status(400).json({ error: "Invalid reset code." });
+    }
+
+    if (!user.verificationExpires || user.verificationExpires < new Date()) {
+      return res.status(400).json({
+        error: "Reset code has expired. Please request a new one.",
+      });
+    }
+
+    const passwordHash = await bcrypt.hash(newPassword, 10);
+
+    await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        passwordHash,
+        isVerified: true,
+        verificationToken: null,
+        verificationExpires: null,
+      },
+    });
+
+    return res.json({ message: "Password updated! You can sign in now." });
+  } catch (err) {
+    console.error("Reset password error:", err);
+    return res
+      .status(500)
+      .json({ error: "Failed to reset password. Please try again." });
+  }
 });
 
 // POST /api/auth/logout
