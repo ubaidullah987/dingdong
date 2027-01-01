@@ -1,22 +1,17 @@
-import nodemailer from 'nodemailer';
+import { Resend } from 'resend';
 
-const transporter = nodemailer.createTransport({
-  host: 'smtp.gmail.com',
-  port: 465,
-  secure: true,
-  auth: {
-    user: process.env.EMAIL_USER,
-    pass: process.env.EMAIL_PASS,
-  },
-  connectionTimeout: 10000,
-});
+const resend = new Resend(process.env.RESEND_API_KEY);
 
 export async function sendVerificationEmail(toEmail, code) {
-  await transporter.sendMail({
-    from: `"DingDong" <${process.env.EMAIL_USER}>`,
+  const { error } = await resend.emails.send({
+    from: `DingDong <noreply@${process.env.EMAIL_DOMAIN}>`,
     to: toEmail,
     subject: 'Your DingDong Verification Code',
     text: `Your verification code is: ${code}`,
     html: `<p>Your DingDong verification code is: <strong>${code}</strong></p>`,
   });
+
+  if (error) {
+    throw new Error(`Resend error: ${error.message}`);
+  }
 }
