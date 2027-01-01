@@ -147,6 +147,7 @@ function AuthScreen({ onAuthenticated }) {
     return (
       <VerifyEmail
         email={pendingEmail}
+        isSignup={mode === "register"}
         onVerified={(verifiedUser) => {
           setPendingEmail(null);
           if (mode === "register") {
