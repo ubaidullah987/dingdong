@@ -11,6 +11,9 @@ import { sendVerificationEmail } from "../mailer.js";
 
 const router = express.Router();
 
+// In-memory store for pre-signup email verification codes: email -> { code, expiresAt, verified }
+const pendingEmailCodes = new Map();
+
 function generateCode() {
   return Math.floor(100000 + Math.random() * 900000).toString();
 }
@@ -27,6 +30,82 @@ function sanitizeUser(user) {
     isVerified: user.isVerified,
   };
 }
+
+// POST /api/auth/send-signup-code
+router.post("/send-signup-code", async (req, res) => {
+  try {
+    const { email } = req.body;
+    if (!email) {
+      return res.status(400).json({ error: "Email is required." });
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+
+    const existing = await prisma.user.findUnique({
+      where: { email: normalizedEmail },
+    });
+    if (existing && existing.isVerified) {
+      return res
+        .status(409)
+        .json({ error: "An account with this email already exists." });
+    }
+
+    const code = generateCode();
+    const expiresAt = Date.now() + 15 * 60 * 1000;
+
+    pendingEmailCodes.set(normalizedEmail, {
+      code,
+      expiresAt,
+      verified: false,
+    });
+
+    await sendVerificationEmail(normalizedEmail, code);
+
+    return res.json({
+      message: "Verification code sent to your email.",
+      email: normalizedEmail,
+    });
+  } catch (err) {
+    console.error("Send signup code error:", err);
+    return res.status(500).json({ error: "Failed to send verification code." });
+  }
+});
+
+// POST /api/auth/verify-signup-code
+router.post("/verify-signup-code", async (req, res) => {
+  try {
+    const { email, code } = req.body;
+    if (!email || !code) {
+      return res.status(400).json({ error: "Email and code are required." });
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+    const entry = pendingEmailCodes.get(normalizedEmail);
+
+    if (!entry) {
+      return res.status(400).json({
+        error: "No verification code found for this email. Click 'send code' first.",
+      });
+    }
+
+    if (Date.now() > entry.expiresAt) {
+      pendingEmailCodes.delete(normalizedEmail);
+      return res.status(400).json({
+        error: "Verification code expired. Please request a new one.",
+      });
+    }
+
+    if (entry.code !== String(code).trim()) {
+      return res.status(400).json({ error: "Invalid verification code." });
+    }
+
+    pendingEmailCodes.set(normalizedEmail, { ...entry, verified: true });
+    return res.json({ verified: true, email: normalizedEmail });
+  } catch (err) {
+    console.error("Verify signup code error:", err);
+    return res.status(500).json({ error: "Failed to verify code." });
+  }
+});
 
 // POST /api/auth/register
 router.post("/register", async (req, res) => {
