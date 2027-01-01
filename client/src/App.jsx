@@ -120,22 +120,46 @@ function AuthScreen({ onAuthenticated }) {
   }
 
   return (
-    <main className="auth-page">
-      <div className="auth-card">
-        <form onSubmit={submit}>
-          <div className="brand-mark">D</div>
-          <p className="eyebrow">YOUR SPACE, YOUR PEOPLE</p>
-          <h1>{mode === "login" ? "Welcome back" : "Create your account"}</h1>
-          <p className="muted">
-            {mode === "login"
-              ? "Sign in to pick up where you left off."
-              : "Start a private conversation."}
-          </p>
+   return (
+    <main className="auth-page glass-bg">
+      <div className="glass-glow glass-glow-1" />
+      <div className="glass-glow glass-glow-2" />
+
+      <div className="auth-card glass-card">
+        <form onSubmit={submit} className="glass-form">
+          <div className="glass-brand">
+            <div className="glass-icon">
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                fill="none"
+                viewBox="0 0 24 24"
+                strokeWidth={2}
+                stroke="currentColor"
+                width="26"
+                height="26"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M14.857 17.082a23.848 23.848 0 0 0 5.454-1.31A8.967 8.967 0 0 1 18 9.75V9A6 6 0 0 0 6 9v.75a8.967 8.967 0 0 1-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 0 1-5.714 0m5.714 0a3 3 0 1 1-5.714 0"
+                />
+              </svg>
+            </div>
+            <h1>{mode === "login" ? "Sign In to DingDong" : "Create your account"}</h1>
+            <p className="glass-subtitle">
+              {mode === "login"
+                ? "Your space. Your people."
+                : "Start a private conversation."}
+            </p>
+          </div>
+
           {mode === "register" && (
-            <label>
+            <label className="glass-label">
               Username
               <input
+                className="glass-input"
                 autoComplete="username"
+                placeholder="Choose a username"
                 value={form.username}
                 onChange={(e) => setForm({ ...form, username: e.target.value })}
                 required
@@ -144,21 +168,27 @@ function AuthScreen({ onAuthenticated }) {
               />
             </label>
           )}
-          <label>
+
+          <label className="glass-label">
             Email
             <input
+              className="glass-input"
               type="email"
               autoComplete="email"
+              placeholder="Enter your email"
               value={form.email}
               onChange={(e) => setForm({ ...form, email: e.target.value })}
               required
             />
           </label>
-          <label>
+
+          <label className="glass-label">
             Password
             <input
+              className="glass-input"
               type="password"
               autoComplete={mode === "login" ? "current-password" : "new-password"}
+              placeholder="Enter password"
               value={form.password}
               onChange={(e) => setForm({ ...form, password: e.target.value })}
               required
@@ -166,15 +196,18 @@ function AuthScreen({ onAuthenticated }) {
               maxLength={72}
             />
           </label>
-          {error && <p className="form-error">{error}</p>}
-          <button className="primary-button wide" disabled={busy}>
-            {busy ? "Please wait…" : mode === "login" ? "Sign in" : "Create account"}
+
+          {error && <p className="form-error glass-error">{error}</p>}
+
+          <button className="glass-submit" disabled={busy}>
+            {busy ? "Please wait…" : mode === "login" ? "Sign In" : "Create Account"}
           </button>
-          <p className="auth-switch">
+
+          <p className="auth-switch glass-switch">
             {mode === "login" ? "New here?" : "Already have an account?"}{" "}
             <button
               type="button"
-              className="text-button"
+              className="text-button glass-link"
               onClick={() => {
                 setError("");
                 setMode(mode === "login" ? "register" : "login");
@@ -185,32 +218,26 @@ function AuthScreen({ onAuthenticated }) {
           </p>
         </form>
 
-        <div style={{ marginTop: "12px", textAlign: "center" }}>
+        <div className="glass-resend-wrap">
           <button
             type="button"
-            className="text-button"
+            className="text-button glass-resend-toggle"
             onClick={() => {
               setShowResend((prev) => !prev);
               setResendStatus("");
             }}
           >
-            {showResend ? "Hide resend form" : "Need a new verification code?"}
+            {showResend
+              ? "Hide resend form"
+              : "Verify pending account / Resend code"}
           </button>
 
           {showResend && (
-            <form
-              onSubmit={handleResendFromForm}
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                gap: "8px",
-                marginTop: "10px",
-                textAlign: "left",
-              }}
-            >
-              <label>
+            <form onSubmit={handleResendFromForm} className="glass-resend-form">
+              <label className="glass-label">
                 Email
                 <input
+                  className="glass-input"
                   type="email"
                   placeholder="Enter your email"
                   value={resendEmail}
@@ -218,8 +245,8 @@ function AuthScreen({ onAuthenticated }) {
                   required
                 />
               </label>
-              {resendStatus && <p className="form-error">{resendStatus}</p>}
-              <button type="submit" className="primary-button wide" disabled={resending}>
+              {resendStatus && <p className="form-error glass-error">{resendStatus}</p>}
+              <button type="submit" className="glass-submit" disabled={resending}>
                 {resending ? "Sending…" : "Resend code"}
               </button>
             </form>
