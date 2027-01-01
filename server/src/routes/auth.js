@@ -42,30 +42,36 @@ router.post("/register", async (req, res) => {
     const normalizedEmail = email.trim().toLowerCase();
     const trimmedUsername = username.trim();
 
-    const existing = await prisma.user.findFirst({
-      where: {
-        OR: [{ email: normalizedEmail }, { username: trimmedUsername }],
-      },
+    // 1. Check if the email already exists
+    const existingByEmail = await prisma.user.findUnique({
+      where: { email: normalizedEmail },
     });
 
-    if (existing) {
-      // Only block if the account is already verified
-      if (existing.isVerified) {
-        return res.status(409).json({
-          error:
-            existing.email === normalizedEmail
-              ? "An account with this email already exists."
-              : "That username is already taken.",
-        });
+    if (existingByEmail) {
+      if (existingByEmail.isVerified) {
+        return res
+          .status(409)
+          .json({ error: "An account with this email already exists." });
       }
 
-      // If it exists but is unverified, refresh the code and resend
+      // Check that the requested username isn't taken by a DIFFERENT user
+      const usernameTaken = await prisma.user.findFirst({
+        where: {
+          username: trimmedUsername,
+          NOT: { id: existingByEmail.id },
+        },
+      });
+      if (usernameTaken) {
+        return res.status(409).json({ error: "That username is already taken." });
+      }
+
+      // Safe to refresh the unverified account for this exact email
       const code = generateCode();
       const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
       const passwordHash = await bcrypt.hash(password, 10);
 
       await prisma.user.update({
-        where: { id: existing.id },
+        where: { id: existingByEmail.id },
         data: {
           username: trimmedUsername,
           passwordHash,
@@ -74,14 +80,24 @@ router.post("/register", async (req, res) => {
         },
       });
 
-      await sendVerificationEmail(existing.email, code);
+      await sendVerificationEmail(existingByEmail.email, code);
 
       return res.status(200).json({
         message: "Verification code resent",
-        email: existing.email,
+        email: existingByEmail.email,
       });
     }
 
+    // 2. Email is brand new — make sure the username isn't taken by anyone else
+    const existingByUsername = await prisma.user.findUnique({
+      where: { username: trimmedUsername },
+    });
+
+    if (existingByUsername) {
+      return res.status(409).json({ error: "That username is already taken." });
+    }
+
+    // 3. Create the brand-new user
     const passwordHash = await bcrypt.hash(password, 10);
     const code = generateCode();
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
@@ -122,11 +138,15 @@ router.post("/verify-email", async (req, res) => {
     const { email, code } = req.body;
 
     if (!email || !code) {
-      return res.status(400).json({ error: "Email and verification code are required." });
+      return res
+        .status(400)
+        .json({ error: "Email and verification code are required." });
     }
 
     const normalizedEmail = email.trim().toLowerCase();
-    const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+    const user = await prisma.user.findUnique({
+      where: { email: normalizedEmail },
+    });
 
     if (!user) {
       return res.status(404).json({ error: "User not found." });
@@ -138,7 +158,10 @@ router.post("/verify-email", async (req, res) => {
       return res.json({ user: sanitizeUser(user) });
     }
 
-    if (!user.verificationToken || user.verificationToken !== String(code).trim()) {
+    if (
+      !user.verificationToken ||
+      user.verificationToken !== String(code).trim()
+    ) {
       return res.status(400).json({ error: "Invalid verification code." });
     }
 
@@ -162,7 +185,9 @@ router.post("/verify-email", async (req, res) => {
     return res.json({ user: sanitizeUser(updatedUser) });
   } catch (err) {
     console.error("Verify email error:", err);
-    return res.status(500).json({ error: "Verification failed. Please try again." });
+    return res
+      .status(500)
+      .json({ error: "Verification failed. Please try again." });
   }
 });
 
@@ -172,11 +197,15 @@ router.post("/login", async (req, res) => {
     const { email, password } = req.body;
 
     if (!email || !password) {
-      return res.status(400).json({ error: "Email and password are required." });
+      return res
+        .status(400)
+        .json({ error: "Email and password are required." });
     }
 
     const normalizedEmail = email.trim().toLowerCase();
-    const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+    const user = await prisma.user.findUnique({
+      where: { email: normalizedEmail },
+    });
 
     if (!user) {
       return res.status(401).json({ error: "Invalid email or password." });
@@ -214,7 +243,9 @@ router.post("/resend-verification", async (req, res) => {
     }
 
     const normalizedEmail = email.trim().toLowerCase();
-    const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+    const user = await prisma.user.findUnique({
+      where: { email: normalizedEmail },
+    });
 
     if (!user) {
       return res.status(404).json({ error: "User not found." });
@@ -237,13 +268,18 @@ router.post("/resend-verification", async (req, res) => {
 
     await sendVerificationEmail(user.email, code);
 
-    return res.json({ message: "New verification code sent", email: user.email });
+    return res.json({
+      message: "New verification code sent",
+      email: user.email,
+    });
   } catch (err) {
     console.error("Resend verification error:", err);
-    return res.status(500).json({ error: "Failed to resend verification code." });
+    return res
+      .status(500)
+      .json({ error: "Failed to resend verification code." });
   }
-  
 });
+
 // POST /api/auth/forgot-password
 router.post("/forgot-password", async (req, res) => {
   try {
