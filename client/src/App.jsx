@@ -44,9 +44,12 @@ function Avatar({ user, small = false }) {
 }
 
 function AuthScreen({ onAuthenticated }) {
-  const [mode, setMode] = useState("login");
+  const [mode, setMode] = useState("login"); // "login" | "register" | "forgot" | "reset"
   const [form, setForm] = useState({ username: "", email: "", password: "" });
+  const [resetCode, setResetCode] = useState("");
+  const [newPassword, setNewPassword] = useState("");
   const [error, setError] = useState("");
+  const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
 
   // Email verification state
@@ -56,8 +59,35 @@ function AuthScreen({ onAuthenticated }) {
   async function submit(event) {
     event.preventDefault();
     setError("");
+    setStatus("");
     setBusy(true);
     try {
+      if (mode === "forgot") {
+        await request("/api/auth/forgot-password", {
+          method: "POST",
+          body: JSON.stringify({ email: form.email.trim().toLowerCase() }),
+        });
+        setStatus("If that email exists, a 6-digit reset code has been sent.");
+        setMode("reset");
+        return;
+      }
+
+      if (mode === "reset") {
+        await request("/api/auth/reset-password", {
+          method: "POST",
+          body: JSON.stringify({
+            email: form.email.trim().toLowerCase(),
+            code: resetCode.trim(),
+            newPassword,
+          }),
+        });
+        setResetCode("");
+        setNewPassword("");
+        setMode("login");
+        setStatus("Password updated! You can sign in now.");
+        return;
+      }
+
       const data = await request(`/api/auth/${mode}`, {
         method: "POST",
         body: JSON.stringify(form),
@@ -138,11 +168,23 @@ function AuthScreen({ onAuthenticated }) {
                 />
               </svg>
             </div>
-            <h1>{mode === "login" ? "Sign In to DingDong" : "Create your account"}</h1>
+            <h1>
+              {mode === "login"
+                ? "Sign In to DingDong"
+                : mode === "register"
+                  ? "Create your account"
+                  : mode === "forgot"
+                    ? "Reset your password"
+                    : "Enter reset code"}
+            </h1>
             <p className="glass-subtitle">
               {mode === "login"
                 ? "Your space. Your people."
-                : "Start a private conversation."}
+                : mode === "register"
+                  ? "Start a private conversation."
+                  : mode === "forgot"
+                    ? "We'll email you a 6-digit reset code."
+                    : "Check your inbox and choose a new password."}
             </p>
           </div>
 
@@ -162,64 +204,145 @@ function AuthScreen({ onAuthenticated }) {
             </label>
           )}
 
-      <label className="glass-label">
-            Email
-            <div className="glass-input-wrap">
+          {(mode === "login" || mode === "register" || mode === "forgot") && (
+            <label className="glass-label">
+              Email
+              <div className="glass-input-wrap">
+                <input
+                  className={`glass-input ${mode === "register" ? "glass-input-with-btn" : ""}`}
+                  type="email"
+                  autoComplete="email"
+                  placeholder="Enter your email"
+                  value={form.email}
+                  onChange={(e) => setForm({ ...form, email: e.target.value })}
+                  required
+                />
+                {mode === "register" && (
+                  <button
+                    type="button"
+                    className="glass-inline-btn"
+                    onClick={handleSendCodeInline}
+                    disabled={resending}
+                  >
+                    {resending ? "Sending…" : "send code"}
+                  </button>
+                )}
+              </div>
+            </label>
+          )}
+
+          {(mode === "login" || mode === "register") && (
+            <label className="glass-label">
+              <span className="glass-label-row">
+                <span>Password</span>
+                {mode === "login" && (
+                  <button
+                    type="button"
+                    className="text-button glass-link"
+                    onClick={() => {
+                      setError("");
+                      setStatus("");
+                      setMode("forgot");
+                    }}
+                  >
+                    Forgot password?
+                  </button>
+                )}
+              </span>
               <input
-                className={`glass-input ${mode === "register" ? "glass-input-with-btn" : ""}`}
-                type="email"
-                autoComplete="email"
-                placeholder="Enter your email"
-                value={form.email}
-                onChange={(e) => setForm({ ...form, email: e.target.value })}
+                className="glass-input"
+                type="password"
+                autoComplete={mode === "login" ? "current-password" : "new-password"}
+                placeholder="Enter password"
+                value={form.password}
+                onChange={(e) => setForm({ ...form, password: e.target.value })}
                 required
+                minLength={mode === "login" ? 1 : 8}
+                maxLength={72}
               />
-              {mode === "register" && (
-                <button
-                  type="button"
-                  className="glass-inline-btn"
-                  onClick={handleSendCodeInline}
-                  disabled={resending}
-                >
-                  {resending ? "Sending…" : "send code"}
-                </button>
-              )}
-            </div>
-          </label>
+            </label>
+          )}
 
-          <label className="glass-label">
-            Password
-            <input
-              className="glass-input"
-              type="password"
-              autoComplete={mode === "login" ? "current-password" : "new-password"}
-              placeholder="Enter password"
-              value={form.password}
-              onChange={(e) => setForm({ ...form, password: e.target.value })}
-              required
-              minLength={mode === "login" ? 1 : 8}
-              maxLength={72}
-            />
-          </label>
+          {mode === "reset" && (
+            <>
+              <label className="glass-label">
+                6-digit code
+                <input
+                  className="glass-input"
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="Enter 6-digit code"
+                  value={resetCode}
+                  onChange={(e) => setResetCode(e.target.value)}
+                  required
+                  minLength={6}
+                  maxLength={6}
+                />
+              </label>
+              <label className="glass-label">
+                New password
+                <input
+                  className="glass-input"
+                  type="password"
+                  autoComplete="new-password"
+                  placeholder="At least 8 characters"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  required
+                  minLength={8}
+                  maxLength={72}
+                />
+              </label>
+            </>
+          )}
 
+          {status && <p className="glass-status">{status}</p>}
           {error && <p className="form-error glass-error">{error}</p>}
 
           <button className="glass-submit" disabled={busy}>
-            {busy ? "Please wait…" : mode === "login" ? "Sign In" : "Create Account"}
+            {busy
+              ? "Please wait…"
+              : mode === "login"
+                ? "Sign In"
+                : mode === "register"
+                  ? "Create Account"
+                  : mode === "forgot"
+                    ? "Send Reset Code"
+                    : "Update Password"}
           </button>
 
           <p className="glass-switch">
-            {mode === "login" ? "New here?" : "Already have an account?"}{" "}
-            <button
-              type="button"
-              className="text-button glass-link"
-              onClick={() => {
-                setError("");
-                setMode(mode === "login" ? "register" : "login");
-              }}
-            >
-              {mode === "login" ? "Create an account" : "Sign in"}
-            </button>
+            {mode === "login" ? (
+              <>
+                New here?{" "}
+                <button
+                  type="button"
+                  className="text-button glass-link"
+                  onClick={() => {
+                    setError("");
+                    setStatus("");
+                    setMode("register");
+                  }}
+                >
+                  Create an account
+                </button>
+              </>
+            ) : (
+              <>
+                {mode === "register" ? "Already have an account?" : "Remembered it?"}{" "}
+                <button
+                  type="button"
+                  className="text-button glass-link"
+                  onClick={() => {
+                    setError("");
+                    setStatus("");
+                    setMode("login");
+                  }}
+                >
+                  Sign in
+                </button>
+              </>
+            )}
           </p>
         </form>
       </div>
