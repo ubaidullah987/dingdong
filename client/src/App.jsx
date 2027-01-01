@@ -49,6 +49,7 @@ function AuthScreen({ onAuthenticated }) {
   const [resetCode, setResetCode] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
@@ -88,7 +89,11 @@ function AuthScreen({ onAuthenticated }) {
         setStatus("Password updated! You can sign in now.");
         return;
       }
-
+      if (mode === "register" && form.password !== confirmPassword) {
+        setError("Passwords do not match.");
+        setBusy(false);
+        return;
+      }
       const data = await request(`/api/auth/${mode}`, {
         method: "POST",
         body: JSON.stringify(form),
@@ -273,7 +278,32 @@ function AuthScreen({ onAuthenticated }) {
               </div>
             </label>
           )}
-
+          {mode === "register" && (
+            <label className="glass-label">
+              Confirm password
+              <div className="glass-input-wrap">
+                <input
+                  className="glass-input glass-input-with-icon"
+                  type={showPassword ? "text" : "password"}
+                  autoComplete="new-password"
+                  placeholder="Confirm password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  required
+                  minLength={8}
+                  maxLength={72}
+                />
+                <button
+                  type="button"
+                  className="glass-eye-btn"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                >
+                  {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                </button>
+              </div>
+            </label>
+          )}
           {mode === "reset" && (
             <>
               <label className="glass-label">
