@@ -49,11 +49,8 @@ function AuthScreen({ onAuthenticated }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  // Email verification & resend state
+  // Email verification state
   const [pendingEmail, setPendingEmail] = useState(null);
-  const [showResend, setShowResend] = useState(false);
-  const [resendEmail, setResendEmail] = useState("");
-  const [resendStatus, setResendStatus] = useState("");
   const [resending, setResending] = useState(false);
 
   async function submit(event) {
@@ -81,12 +78,11 @@ function AuthScreen({ onAuthenticated }) {
     }
   }
 
-  async function handleResendFromForm(event) {
-    event.preventDefault();
-    setResendStatus("");
-    const targetEmail = resendEmail.trim().toLowerCase();
+  async function handleSendCodeInline() {
+    setError("");
+    const targetEmail = form.email.trim().toLowerCase();
     if (!targetEmail) {
-      setResendStatus("Enter your email address.");
+      setError("Please enter your email address first.");
       return;
     }
 
@@ -96,11 +92,9 @@ function AuthScreen({ onAuthenticated }) {
         method: "POST",
         body: JSON.stringify({ email: targetEmail }),
       });
-      setShowResend(false);
-      setResendEmail("");
       setPendingEmail(targetEmail);
     } catch (err) {
-      setResendStatus(err.message);
+      setError(err.message);
     } finally {
       setResending(false);
     }
@@ -170,15 +164,25 @@ function AuthScreen({ onAuthenticated }) {
 
           <label className="glass-label">
             Email
-            <input
-              className="glass-input"
-              type="email"
-              autoComplete="email"
-              placeholder="Enter your email"
-              value={form.email}
-              onChange={(e) => setForm({ ...form, email: e.target.value })}
-              required
-            />
+            <div className="glass-input-wrap">
+              <input
+                className="glass-input glass-input-with-btn"
+                type="email"
+                autoComplete="email"
+                placeholder="Enter your email"
+                value={form.email}
+                onChange={(e) => setForm({ ...form, email: e.target.value })}
+                required
+              />
+              <button
+                type="button"
+                className="glass-inline-btn"
+                onClick={handleSendCodeInline}
+                disabled={resending}
+              >
+                {resending ? "Sending…" : "send code"}
+              </button>
+            </div>
           </label>
 
           <label className="glass-label">
@@ -216,46 +220,10 @@ function AuthScreen({ onAuthenticated }) {
             </button>
           </p>
         </form>
-
-        <div className="glass-resend-wrap">
-          <button
-            type="button"
-            className="text-button glass-resend-toggle"
-            onClick={() => {
-              setShowResend((prev) => !prev);
-              setResendStatus("");
-            }}
-          >
-            {showResend
-              ? "Hide resend form"
-              : "Verify pending account / Resend code"}
-          </button>
-
-          {showResend && (
-            <form onSubmit={handleResendFromForm} className="glass-resend-form">
-              <label className="glass-label">
-                Email
-                <input
-                  className="glass-input"
-                  type="email"
-                  placeholder="Enter your email"
-                  value={resendEmail}
-                  onChange={(e) => setResendEmail(e.target.value)}
-                  required
-                />
-              </label>
-              {resendStatus && <p className="form-error glass-error">{resendStatus}</p>}
-              <button type="submit" className="glass-submit" disabled={resending}>
-                {resending ? "Sending…" : "Resend code"}
-              </button>
-            </form>
-          )}
-        </div>
       </div>
     </main>
   );
 }
-
 function RecentInbox({ onStartNew }) {
   return (
     <main className="chat-pane start-screen">
