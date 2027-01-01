@@ -247,36 +247,44 @@ function AuthScreen({ onAuthenticated }) {
           )}
 
           {(mode === "login" || mode === "register" || mode === "forgot") && (
-            <label className="glass-label">
-              Email
-              <div className="glass-input-wrap">
-                <input
-                  className={`glass-input ${mode === "register" ? "glass-input-with-btn" : ""}`}
-                  type="email"
-                  autoComplete="email"
-                  placeholder="Enter your email"
-                  value={form.email}
-                  onChange={(e) => {
-                    setForm({ ...form, email: e.target.value });
-                    if (mode === "register") {
-                      setEmailVerified(false);
-                      setSignupCodeSent(false);
-                    }
-                  }}
-                  required
-                />
-                {mode === "register" && (
-                  <button
-                    type="button"
-                    className="glass-inline-btn"
-                    onClick={handleSendCodeInline}
-                    disabled={resending}
-                  >
-                    {resending ? "Sending…" : emailVerified ? "verified" : "send code"}
-                  </button>
-                )}
-              </div>
-            </label>
+            <>
+              <label className="glass-label">
+                Email
+                <div className="glass-input-wrap">
+                  <input
+                    className={`glass-input ${mode === "register" ? "glass-input-with-btn" : ""}`}
+                    type="email"
+                    autoComplete="email"
+                    placeholder="Enter your email"
+                    value={form.email}
+                    onChange={(e) => {
+                      setForm({ ...form, email: e.target.value });
+                      if (mode === "register") {
+                        setEmailVerified(false);
+                        setSignupCodeSent(false);
+                        setStatus("");
+                        setError("");
+                      }
+                    }}
+                    required
+                  />
+                  {mode === "register" && (
+                    <button
+                      type="button"
+                      className="glass-inline-btn"
+                      onClick={handleSendCodeInline}
+                      disabled={resending}
+                    >
+                      {resending ? "Sending…" : emailVerified ? "verified" : "send code"}
+                    </button>
+                  )}
+                </div>
+              </label>
+
+              {mode === "register" && status && (
+                <p className="glass-status">{status}</p>
+              )}
+            </>
           )}
 
           {mode === "register" && signupCodeSent && !emailVerified && (
@@ -330,6 +338,11 @@ function AuthScreen({ onAuthenticated }) {
                   placeholder="Enter password"
                   value={form.password}
                   onChange={(e) => setForm({ ...form, password: e.target.value })}
+                  onFocus={() => {
+                    if (mode === "register" && !emailVerified) {
+                      setError("Please verify your email first.");
+                    }
+                  }}
                   required
                   minLength={mode === "login" ? 1 : 8}
                   maxLength={72}
@@ -357,6 +370,11 @@ function AuthScreen({ onAuthenticated }) {
                   placeholder="Confirm password"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
+                  onFocus={() => {
+                    if (!emailVerified) {
+                      setError("Please verify your email first.");
+                    }
+                  }}
                   required
                   minLength={8}
                   maxLength={72}
@@ -416,7 +434,7 @@ function AuthScreen({ onAuthenticated }) {
             </>
           )}
 
-          {status && <p className="glass-status">{status}</p>}
+          {mode !== "register" && status && <p className="glass-status">{status}</p>}
           {error && <p className="form-error glass-error">{error}</p>}
 
           <button className="glass-submit" disabled={busy}>
