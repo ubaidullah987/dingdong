@@ -120,7 +120,7 @@ function AuthScreen({ onAuthenticated }) {
   }
 
   return (
-   return (
+
     <main className="auth-page glass-bg">
       <div className="glass-glow glass-glow-1" />
       <div className="glass-glow glass-glow-2" />
