@@ -152,7 +152,7 @@ function AuthScreen({ onAuthenticated }) {
           setPendingEmail(null);
           if (mode === "register") {
             setEmailVerified(true);
-            setstatus("Email verified! Now set your password to finish.");
+            setStatus("Email verified! Now set your password to finish.");
           } else {
             onAuthenticated(verifiedUser);
           }
@@ -712,7 +712,42 @@ function App() {
     };
   }, [activeOther]);
 
-  if (checkingAuth) return <div className="loading-screen">Loading your workspace…</div>;
+  if (checkingAuth) {
+    return (
+      <main className="loading-screen">
+        <div className="loading-card">
+          <div className="bell-stage" aria-label="Loading">
+            <svg
+              className="bell-waves"
+              viewBox="0 0 120 70"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+            >
+              <path className="bell-wave bell-wave-l" d="M22 22 C14 31, 14 43, 22 52" />
+              <path className="bell-wave bell-wave-r" d="M98 22 C106 31, 106 43, 98 52" />
+            </svg>
+
+            <svg
+              className="bell-svg"
+              viewBox="0 0 64 64"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="3"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <circle cx="32" cy="9" r="3.5" fill="currentColor" stroke="none" />
+              <path d="M18 42 C18 28, 22 14, 32 14 C42 14, 46 28, 46 42 L51 47 H13 Z" />
+              <path className="bell-clapper" d="M27.5 47 A4.5 4.5 0 0 0 36.5 47" />
+            </svg>
+          </div>
+          <p className="loading-text">Loading DingDong…</p>
+        </div>
+      </main>
+    );
+  }
   if (!user) return <AuthScreen onAuthenticated={setUser} />;
 
   return (
