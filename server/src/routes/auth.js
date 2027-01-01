@@ -109,8 +109,6 @@ router.post("/verify-signup-code", async (req, res) => {
 
 // POST /api/auth/register
 router.post("/register", async (req, res) => {
-  let createdUserId = null;
-
   try {
     const { username, email, password } = req.body;
 
@@ -144,27 +142,31 @@ router.post("/register", async (req, res) => {
         return res.status(409).json({ error: "That username is already taken." });
       }
 
-      // Safe to refresh the unverified account for this exact email
-      const code = generateCode();
-      const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
-      const passwordHash = await bcrypt.hash(password, 10);
+      // Require email verification before completing registration
+      const pending = pendingEmailCodes.get(normalizedEmail);
+      if (!pending || !pending.verified || Date.now() > pending.expiresAt) {
+        return res.status(400).json({
+          error: "Please verify your account.",
+        });
+      }
 
-      await prisma.user.update({
+      const passwordHash = await bcrypt.hash(password, 10);
+      const updatedUser = await prisma.user.update({
         where: { id: existingByEmail.id },
         data: {
           username: trimmedUsername,
           passwordHash,
-          verificationToken: code,
-          verificationExpires: expiresAt,
+          isVerified: true,
+          verificationToken: null,
+          verificationExpires: null,
         },
       });
 
-      await sendVerificationEmail(existingByEmail.email, code);
+      pendingEmailCodes.delete(normalizedEmail);
 
-      return res.status(200).json({
-        message: "Verification code resent",
-        email: existingByEmail.email,
-      });
+      const token = signToken(updatedUser.id);
+      setAuthCookie(res, token);
+      return res.status(200).json({ user: sanitizeUser(updatedUser) });
     }
 
     // 2. Email is brand new — make sure the username isn't taken by anyone else
@@ -176,34 +178,33 @@ router.post("/register", async (req, res) => {
       return res.status(409).json({ error: "That username is already taken." });
     }
 
-    // 3. Create the brand-new user
-    const passwordHash = await bcrypt.hash(password, 10);
-    const code = generateCode();
-    const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
+    // 3. Require email verification via /send-signup-code and /verify-signup-code
+    const pending = pendingEmailCodes.get(normalizedEmail);
+    if (!pending || !pending.verified || Date.now() > pending.expiresAt) {
+      return res.status(400).json({
+        error: "Please verify your account.",
+      });
+    }
 
+    // 4. Create the verified user and log them in
+    const passwordHash = await bcrypt.hash(password, 10);
     const user = await prisma.user.create({
       data: {
         username: trimmedUsername,
         email: normalizedEmail,
         passwordHash,
-        isVerified: false,
-        verificationToken: code,
-        verificationExpires: expiresAt,
+        isVerified: true,
+        verificationToken: null,
+        verificationExpires: null,
       },
     });
-    createdUserId = user.id;
 
-    await sendVerificationEmail(user.email, code);
+    pendingEmailCodes.delete(normalizedEmail);
 
-    return res.status(201).json({
-      message: "Verification code sent",
-      email: user.email,
-    });
+    const token = signToken(user.id);
+    setAuthCookie(res, token);
+    return res.status(201).json({ user: sanitizeUser(user) });
   } catch (err) {
-    // Clean up newly created user if sending the email failed
-    if (createdUserId) {
-      await prisma.user.delete({ where: { id: createdUserId } }).catch(() => {});
-    }
     console.error("Register error:", err);
     return res.status(500).json({
       error: err.message || "Registration failed. Please try again.",
