@@ -152,7 +152,7 @@ function AuthScreen({ onAuthenticated }) {
           setPendingEmail(null);
           if (mode === "register") {
             setEmailVerified(true);
-            
+            setstatus("Email verified! Now set your password to finish.");
           } else {
             onAuthenticated(verifiedUser);
           }
