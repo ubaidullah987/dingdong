@@ -162,11 +162,11 @@ function AuthScreen({ onAuthenticated }) {
             </label>
           )}
 
-          <label className="glass-label">
+      <label className="glass-label">
             Email
             <div className="glass-input-wrap">
               <input
-                className="glass-input glass-input-with-btn"
+                className={`glass-input ${mode === "register" ? "glass-input-with-btn" : ""}`}
                 type="email"
                 autoComplete="email"
                 placeholder="Enter your email"
@@ -174,14 +174,16 @@ function AuthScreen({ onAuthenticated }) {
                 onChange={(e) => setForm({ ...form, email: e.target.value })}
                 required
               />
-              <button
-                type="button"
-                className="glass-inline-btn"
-                onClick={handleSendCodeInline}
-                disabled={resending}
-              >
-                {resending ? "Sending…" : "send code"}
-              </button>
+              {mode === "register" && (
+                <button
+                  type="button"
+                  className="glass-inline-btn"
+                  onClick={handleSendCodeInline}
+                  disabled={resending}
+                >
+                  {resending ? "Sending…" : "send code"}
+                </button>
+              )}
             </div>
           </label>
 
