@@ -120,12 +120,11 @@ function AuthScreen({ onAuthenticated }) {
   }
 
   return (
-
-    <main className="auth-page glass-bg">
+    <main className="glass-bg">
       <div className="glass-glow glass-glow-1" />
       <div className="glass-glow glass-glow-2" />
 
-      <div className="auth-card glass-card">
+      <div className="glass-card">
         <form onSubmit={submit} className="glass-form">
           <div className="glass-brand">
             <div className="glass-icon">
@@ -203,7 +202,7 @@ function AuthScreen({ onAuthenticated }) {
             {busy ? "Please wait…" : mode === "login" ? "Sign In" : "Create Account"}
           </button>
 
-          <p className="auth-switch glass-switch">
+          <p className="glass-switch">
             {mode === "login" ? "New here?" : "Already have an account?"}{" "}
             <button
               type="button"
