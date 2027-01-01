@@ -274,7 +274,23 @@ function AuthScreen({ onAuthenticated }) {
             </label>
           )}
 
-         <label className="glass-label">
+          {mode === "reset" && (
+            <>
+              <label className="glass-label">
+                6-digit code
+                <input
+                  className="glass-input"
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="Enter 6-digit code"
+                  value={resetCode}
+                  onChange={(e) => setResetCode(e.target.value)}
+                  required
+                  minLength={6}
+                  maxLength={6}
+                />
+              </label>
+              <label className="glass-label">
                 New password
                 <div className="glass-input-wrap">
                   <input
@@ -297,20 +313,6 @@ function AuthScreen({ onAuthenticated }) {
                     {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
                   </button>
                 </div>
-              </label>
-              <label className="glass-label">
-                New password
-                <input
-                  className="glass-input"
-                  type="password"
-                  autoComplete="new-password"
-                  placeholder="At least 8 characters"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  required
-                  minLength={8}
-                  maxLength={72}
-                />
               </label>
             </>
           )}
