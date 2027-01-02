@@ -2,6 +2,7 @@ import jwt from "jsonwebtoken";
 import { prisma } from "./prisma.js";
 
 const cookieName = "chat_token";
+const isProd = process.env.NODE_ENV === "production";
 
 export function signToken(userId) {
   const secret = process.env.JWT_SECRET;
@@ -9,26 +10,25 @@ export function signToken(userId) {
   return jwt.sign({ sub: userId }, secret, { expiresIn: "7d" });
 }
 
-const isProd = process.env.NODE_ENV === "production";
-
 export function setAuthCookie(res, token) {
-  res.cookie(COOKIE_NAME, token, {
+  res.cookie(cookieName, token, {
     httpOnly: true,
-    secure: isProd, // required for SameSite=None over HTTPS
-    sameSite: isProd ? "none" : "lax", // allows Vercel -> Render cookie
+    secure: isProd,
+    sameSite: isProd ? "none" : "lax",
     maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
     path: "/",
   });
 }
 
 export function clearAuthCookie(res) {
-  res.clearCookie(COOKIE_NAME, {
+  res.clearCookie(cookieName, {
     httpOnly: true,
     secure: isProd,
     sameSite: isProd ? "none" : "lax",
     path: "/",
   });
 }
+
 export function verifyToken(token) {
   const secret = process.env.JWT_SECRET;
   if (!secret) throw new Error("JWT_SECRET is not configured.");
