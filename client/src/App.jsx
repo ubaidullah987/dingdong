@@ -830,7 +830,16 @@ function App() {
           </button>
         </div>
       </aside>
-
+        {active?.isDirectMessage ? (
+        <main className="flex h-screen flex-1 flex-col overflow-hidden">
+          {error && (
+            <div className="error-banner">
+              {error}
+              <button onClick={() => setError("")}>
+                <X size={15} />
+              </button>
+            </div>
+          )}
     
           <ChatPane
             currentUser={user}
