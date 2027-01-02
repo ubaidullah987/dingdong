@@ -9,27 +9,26 @@ export function signToken(userId) {
   return jwt.sign({ sub: userId }, secret, { expiresIn: "7d" });
 }
 
+const isProd = process.env.NODE_ENV === "production";
+
 export function setAuthCookie(res, token) {
-  const isProd = process.env.NODE_ENV === "production";
-  res.cookie(cookieName, token, {
+  res.cookie(COOKIE_NAME, token, {
     httpOnly: true,
-    sameSite: isProd ? "none" : "lax",
-    secure: isProd,
-    maxAge: 7 * 24 * 60 * 60 * 1000,
+    secure: isProd, // required for SameSite=None over HTTPS
+    sameSite: isProd ? "none" : "lax", // allows Vercel -> Render cookie
+    maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
     path: "/",
   });
 }
 
 export function clearAuthCookie(res) {
-  const isProd = process.env.NODE_ENV === "production";
-  res.clearCookie(cookieName, {
+  res.clearCookie(COOKIE_NAME, {
     httpOnly: true,
-    sameSite: isProd ? "none" : "lax",
     secure: isProd,
+    sameSite: isProd ? "none" : "lax",
     path: "/",
   });
 }
-
 export function verifyToken(token) {
   const secret = process.env.JWT_SECRET;
   if (!secret) throw new Error("JWT_SECRET is not configured.");
